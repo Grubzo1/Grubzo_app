@@ -1,12 +1,10 @@
 // Fallback for using MaterialIcons on Android and web.
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { SymbolWeight, SymbolViewProps } from 'expo-symbols';
-import { ComponentProps } from 'react';
+import { SymbolWeight } from 'expo-symbols';
 import { OpaqueColorValue, type StyleProp, type TextStyle } from 'react-native';
 
-type IconMapping = Record<SymbolViewProps['name'], ComponentProps<typeof MaterialIcons>['name']>;
-type IconSymbolName = keyof typeof MAPPING;
+type IconSymbolName = keyof typeof MAPPING | 'visibility' | 'visibility-off';
 
 /**
  * Add your SF Symbols to Material Icons mappings here.
@@ -18,7 +16,39 @@ const MAPPING = {
   'paperplane.fill': 'send',
   'chevron.left.forwardslash.chevron.right': 'code',
   'chevron.right': 'chevron-right',
-} as IconMapping;
+  'visibility': 'visibility',
+  'visibility-off': 'visibility-off',
+  'fork.knife': 'restaurant',
+  'bag': 'shopping-bag',
+  'cube': 'apps',
+  'square.and.arrow.up': 'share',
+  'ellipsis': 'more-vert',
+  'trash': 'delete',
+  'receipt': 'receipt-long',
+  'cash': 'payments',
+  'flame': 'local-fire-department',
+  'medal': 'military-tech',
+  'wallet': 'account-balance-wallet',
+  'star': 'star',
+  'trophy': 'emoji-events',
+  'logout': 'logout',
+  'person': 'person',
+  'home': 'home',
+  'trending-up': 'trending-up',
+  'history': 'history',
+  'arrow-up': 'keyboard-arrow-up',
+  'arrow-down': 'keyboard-arrow-down',
+  'magnifyingglass': 'search',
+  'checkmark.circle': 'check-circle',
+  'xmark.circle': 'cancel',
+  'exclamationmark.triangle': 'warning',
+  'info.circle': 'info',
+  'arrow.up.circle': 'arrow-circle-up',
+  'calendar': 'calendar-today',
+  'indian.rupeesign': 'currency-rupee',
+  'sum': 'calculate',
+  'bedtime': 'bedtime',
+} as const;
 
 /**
  * An icon component that uses native SF Symbols on iOS, and Material Icons on Android and web.
