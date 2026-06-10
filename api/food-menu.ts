@@ -79,6 +79,7 @@ export interface PlaceOrderPayload {
   handlingCharge: number;
   codCharge: number;
   shortId: string;
+  staffId: string;
   orderBy: string;
   orderFor: string;
   orderType: string;
@@ -98,16 +99,16 @@ export interface PlaceOrderResponse {
 export async function getFoodItemList(userId: string): Promise<FoodItemListResponse> {
   const headers = await getAuthHeaders();
   const requestBody = { itemType: 'LUNCH', userId, isActive: true };
-  console.log('[getFoodItemList] Request:', JSON.stringify({ url: `${API_BASE}/foodItems`, method: 'POST', body: requestBody }));
+  // console.log('[getFoodItemList] Request:', JSON.stringify({ url: `${API_BASE}/foodItems`, method: 'POST', body: requestBody }));
   try {
     const response = await fetch(`${API_BASE}/foodItems`, {
       method: 'POST',
       headers,
       body: JSON.stringify(requestBody),
     });
-    console.log('[getFoodItemList] Response status:', response.status, 'ok:', response.ok);
+    // console.log('[getFoodItemList] Response status:', response.status, 'ok:', response.ok);
     const text = await response.text();
-    console.log('[getFoodItemList] Response body:', text.substring(0, 2000));
+    // console.log('[getFoodItemList] Response body:', text.substring(0, 2000));
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -123,7 +124,7 @@ export async function getFoodItemList(userId: string): Promise<FoodItemListRespo
       throw new Error('Invalid response from server');
     }
   } catch (error) {
-    console.error('[getFoodItemList] Error:', error);
+    // console.error('[getFoodItemList] Error:', error);
     throw error;
   }
 }
@@ -144,7 +145,7 @@ export async function getKitchenSettings(shortId: string): Promise<KitchenSettin
 
 export async function placeFoodOrder(payload: PlaceOrderPayload): Promise<PlaceOrderResponse> {
   const headers = await getAuthHeaders();
-  console.log('[placeFoodOrder] Request:', JSON.stringify({ url: `${API_BASE}/user/foodOrder/guest`, payload }));
+  // console.log('[placeFoodOrder] Request:', JSON.stringify({ url: `${API_BASE}/user/foodOrder/guest`, payload }));
   try {
     const response = await fetch(`${API_BASE}/user/foodOrder/guest`, {
       method: 'POST',
@@ -152,7 +153,7 @@ export async function placeFoodOrder(payload: PlaceOrderPayload): Promise<PlaceO
       body: JSON.stringify(payload),
     });
     const text = await response.text();
-    console.log('[placeFoodOrder] Response status:', response.status, 'body:', text.substring(0, 2000));
+    // console.log('[placeFoodOrder] Response status:', response.status, 'body:', text.substring(0, 2000));
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -168,7 +169,7 @@ export async function placeFoodOrder(payload: PlaceOrderPayload): Promise<PlaceO
       throw new Error('Invalid response from server');
     }
   } catch (error) {
-    console.error('[placeFoodOrder] Error:', error);
+    // console.error('[placeFoodOrder] Error:', error);
     throw error;
   }
 }

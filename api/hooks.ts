@@ -2,9 +2,10 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sendOtp, validateOtp } from './auth';
 import { getWalletSummary, getWalletTransactions } from './wallet';
-import { getStaffOrders } from './orders';
+import { getStaffOrders, getAllStaffOrders, getEarningProjections, getCommission, getStaffList, type StaffMember } from './orders';
 import { getFoodItemList, getKitchenSettings, placeFoodOrder } from './food-menu';
 import type { PlaceOrderPayload } from './food-menu';
+import { getCouponList, preApplyCoupon } from './coupons';
 import type { UserType } from '@/contexts/auth-context';
 import type { DateFilter, OrdersParams } from './orders';
 
@@ -69,6 +70,95 @@ export function useStaffOrders(params: OrdersParams = {}) {
   });
 }
 
+export function useAllStaffOrders() {
+  return useQuery({
+    queryKey: ['allStaffOrders'],
+    queryFn: async () => {
+      const authenticated = await isAuthenticated();
+      if (!authenticated) return null;
+      const res = await getAllStaffOrders();
+      return res.data ?? null;
+    },
+  });
+}
+
+export function useEarningProjections(amount: number) {
+  return useQuery({
+    queryKey: ['earningProjections', amount],
+    queryFn: async () => {
+      const authenticated = await isAuthenticated();
+      if (!authenticated) return null;
+      const res = await getEarningProjections(amount);
+      return res.data ?? null;
+    },
+    enabled: amount > 0,
+  });
+}
+
+export function useStaffList() {
+  return useQuery({
+    queryKey: ['staffList'],
+    queryFn: async () => {
+      const authenticated = await isAuthenticated();
+      if (!authenticated) return null;
+      const res = await getStaffList();
+      return res.data ?? null;
+    },
+  });
+}
+
+export function useCurrentCommission(staffId?: string) {
+  return useQuery({
+    queryKey: ['currentCommission', staffId],
+    queryFn: async () => {
+      const authenticated = await isAuthenticated();
+      if (!authenticated) return null;
+      const res = await getCommission(0, staffId);
+      return res.data ?? null;
+    },
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useCommissionCalculation(amount: number, staffId?: string) {
+  return useQuery({
+    queryKey: ['commissionCalculation', amount, staffId],
+    queryFn: async () => {
+      const authenticated = await isAuthenticated();
+      if (!authenticated) return null;
+      const res = await getCommission(amount, staffId);
+      return res.data ?? null;
+    },
+    enabled: amount > 0,
+  });
+}
+
+export interface StaffCommission {
+  staff: StaffMember;
+  commission: CommissionData | null;
+}
+
+import type { CommissionData } from './orders';
+
+export function useStaffCommissionList() {
+  return useQuery({
+    queryKey: ['staffCommissionList'],
+    queryFn: async () => {
+      const authenticated = await isAuthenticated();
+      if (!authenticated) return null;
+      const staffRes = await getStaffList();
+      const staffList = staffRes.data ?? [];
+      const results: StaffCommission[] = await Promise.all(
+        staffList.map(async (staff) => {
+          const commRes = await getCommission(0, staff.id);
+          return { staff, commission: commRes.data ?? null };
+        })
+      );
+      return results;
+    },
+  });
+}
+
 export function useFoodItemList(userId: string) {
   return useQuery({
     queryKey: ['foodItems', userId],
@@ -96,6 +186,26 @@ export function usePlaceFoodOrder() {
     mutationFn: async (payload: PlaceOrderPayload) => {
       const res = await placeFoodOrder(payload);
       return res;
+    },
+  });
+}
+
+export function useCouponList(hotelId: string, userId: string, orderAmount: number) {
+  return useQuery({
+    queryKey: ['couponList', hotelId, userId, orderAmount],
+    queryFn: async () => {
+      const res = await getCouponList(hotelId, userId, orderAmount);
+      return res.data ?? { eligibleCoupons: [], failureReasons: [] };
+    },
+    enabled: !!hotelId && !!userId && orderAmount > 0,
+  });
+}
+
+export function usePreApplyCoupon() {
+  return useMutation({
+    mutationFn: async ({ couponCode, hotelId, orderAmount }: { couponCode: string; hotelId: string; orderAmount: number }) => {
+      const res = await preApplyCoupon(couponCode, hotelId, orderAmount);
+      return res.data;
     },
   });
 }

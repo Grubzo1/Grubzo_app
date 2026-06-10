@@ -14,6 +14,8 @@ import { router, useSegments } from "expo-router";
 
 import { AuthProvider, useAuth } from "@/contexts/auth-context";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import "@/i18n";
+import { useLanguageStore } from "@/store/language";
 
 export const unstable_settings = {
   anchor: "(tabs)",
@@ -38,6 +40,12 @@ function AppContent() {
   const colorScheme = useColorScheme();
   const { isLoading, isAuthenticated } = useAuth();
   const segments = useSegments();
+  const loadLanguage = useLanguageStore((state) => state.loadLanguage);
+
+  useEffect(() => {
+    loadLanguage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (isLoading) return;
@@ -45,10 +53,11 @@ function AppContent() {
     SplashScreen.hideAsync();
 
     const inAuthGroup = segments[0] === '(tabs)';
+    const inPublicScreen = segments[0] === 'login';
 
     if (!isAuthenticated && inAuthGroup) {
       router.replace('/login');
-    } else if (isAuthenticated && !inAuthGroup) {
+    } else if (isAuthenticated && inPublicScreen) {
       router.replace('/(tabs)');
     }
   }, [isLoading, isAuthenticated, segments]);
@@ -58,6 +67,7 @@ function AppContent() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="login" />
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="track-order" options={{ headerShown: false, animation: "slide_from_right" }} />
         <Stack.Screen
           name="modal"
           options={{ presentation: "modal", title: "Modal" }}

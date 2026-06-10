@@ -4,6 +4,7 @@ import { ThemedView } from "@/components/themed-view";
 import { useAuth, UserType } from "@/contexts/auth-context";
 import { useThemeColor } from "@/hooks/use-theme-color";
 import { router } from "expo-router";
+import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Image,
@@ -16,8 +17,9 @@ import {
   View,
 } from "react-native";
 
-const USER_TYPES: { label: string; value: UserType }[] = [
-  { label: "Staff", value: "STAFF" },
+const USER_TYPES: { labelKey: string; value: UserType }[] = [
+  { labelKey: "login.staff", value: "STAFF" },
+  { labelKey: "login.hotelAdmin", value: "HOTEL_ADMIN" },
 ];
 
 const COOLDOWN_SECONDS = 90;
@@ -44,6 +46,7 @@ export default function LoginScreen() {
   const borderColor = useThemeColor({}, "border");
   const textColor = useThemeColor({}, "text");
 
+  const { t } = useTranslation();
   const { login, verifyOTP } = useAuth();
 
   const showAlert = (
@@ -78,8 +81,8 @@ export default function LoginScreen() {
     if (!mobile || mobile.length < 10) {
       showAlert(
         "error",
-        "Invalid Number",
-        "Please enter a valid 10-digit mobile number",
+        t("login.invalidNumber"),
+        t("login.invalidNumberMsg"),
       );
       return;
     }
@@ -91,15 +94,15 @@ export default function LoginScreen() {
     if (success) {
       setOtpSent(true);
       startCooldown();
-      showAlert("success", "OTP Sent", `OTP has been sent to +91${mobile}`);
+      showAlert("success", t("login.otpSent"), t("login.otpSentMsg", { mobile }));
     } else {
-      showAlert("error", "Error", "Failed to send OTP. Please try again.");
+      showAlert("error", t("login.error"), t("login.otpFailedMsg"));
     }
   };
 
   const handleVerifyOTP = async () => {
     if (!otp || otp.length !== 6) {
-      showAlert("error", "Invalid OTP", "Please enter a valid 6-digit OTP");
+      showAlert("error", t("login.invalidOtp"), t("login.invalidOtpMsg"));
       return;
     }
 
@@ -111,8 +114,8 @@ export default function LoginScreen() {
     } else {
       showAlert(
         "error",
-        "Invalid OTP",
-        "The OTP you entered is incorrect. Please try again.",
+        t("login.invalidOtp"),
+        t("login.otpIncorrectMsg"),
       );
     }
   };
@@ -135,23 +138,23 @@ export default function LoginScreen() {
               tintColor="#FFC915"
             />
             <ThemedText type="title" style={styles.title}>
-              Login
+              {t("login.title")}
             </ThemedText>
             <ThemedText style={styles.subtitle}>
-              Sign in to track your earnings
+              {t("login.subtitle")}
             </ThemedText>
           </View>
 
           <View style={styles.form}>
             <View style={styles.inputContainer}>
-              <ThemedText style={styles.label}>Role</ThemedText>
+              <ThemedText style={styles.label}>{t("login.role")}</ThemedText>
               <TouchableOpacity
                 style={[styles.dropdown, { borderColor }]}
                 onPress={() => setDropdownOpen(!dropdownOpen)}
                 activeOpacity={0.7}
               >
                 <ThemedText style={styles.dropdownText}>
-                  {USER_TYPES.find((t) => t.value === userType)?.label}
+                  {t(USER_TYPES.find((t2) => t2.value === userType)?.labelKey || "login.staff")}
                 </ThemedText>
                 <ThemedText style={styles.dropdownArrow}>
                   {dropdownOpen ? "▲" : "▼"}
@@ -182,7 +185,7 @@ export default function LoginScreen() {
                           },
                         ]}
                       >
-                        {type.label}
+                        {t(type.labelKey)}
                       </ThemedText>
                     </TouchableOpacity>
                   ))}
@@ -191,12 +194,12 @@ export default function LoginScreen() {
             </View>
 
             <View style={styles.inputContainer}>
-              <ThemedText style={styles.label}>Mobile Number</ThemedText>
+              <ThemedText style={styles.label}>{t("login.mobileNumber")}</ThemedText>
               <View style={[styles.inputWrapper, { borderColor }]}>
                 <ThemedText style={styles.countryCode}>+91</ThemedText>
                 <TextInput
                   style={[styles.input, { color: textColor }]}
-                  placeholder="Enter mobile number"
+                  placeholder={t("login.enterMobile")}
                   placeholderTextColor={placeholderColor}
                   value={mobile}
                   onChangeText={setMobile}
@@ -209,11 +212,11 @@ export default function LoginScreen() {
 
             {otpSent && (
               <View style={styles.inputContainer}>
-                <ThemedText style={styles.label}>Enter OTP</ThemedText>
+                <ThemedText style={styles.label}>{t("login.enterOtp")}</ThemedText>
                 <View style={[styles.inputWrapper, { borderColor }]}>
                   <TextInput
                     style={[styles.input, { color: textColor }]}
-                    placeholder="Enter 6-digit OTP"
+                    placeholder={t("login.enterOtpPlaceholder")}
                     placeholderTextColor={placeholderColor}
                     value={otp}
                     onChangeText={setOtp}
@@ -236,7 +239,7 @@ export default function LoginScreen() {
                 disabled={mobile.length < 10 || isLoading}
               >
                 <ThemedText style={styles.loginButtonText}>
-                  {isLoading ? "Sending..." : "Send OTP"}
+                  {isLoading ? t("login.sending") : t("login.sendOtp")}
                 </ThemedText>
               </TouchableOpacity>
             ) : (
@@ -250,7 +253,7 @@ export default function LoginScreen() {
                 disabled={otp.length !== 6 || isLoading}
               >
                 <ThemedText style={styles.loginButtonText}>
-                  {isLoading ? "Verifying..." : "Verify & Login"}
+                  {isLoading ? t("login.verifying") : t("login.verifyLogin")}
                 </ThemedText>
               </TouchableOpacity>
             )}
@@ -272,8 +275,8 @@ export default function LoginScreen() {
                   ]}
                 >
                   {cooldown > 0
-                    ? `Resend OTP in ${Math.floor(cooldown / 60)}:${(cooldown % 60).toString().padStart(2, "0")}`
-                    : "Resend OTP"}
+                    ? `${t("login.resendOtp")} ${Math.floor(cooldown / 60)}:${(cooldown % 60).toString().padStart(2, "0")}`
+                    : t("login.resendOtp")}
                 </ThemedText>
               </TouchableOpacity>
             )}

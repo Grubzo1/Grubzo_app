@@ -1,32 +1,26 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  StyleSheet,
-  View,
-  ScrollView,
-  TouchableOpacity,
-  TextInput,
   ActivityIndicator,
-  Modal,
   Image,
-  useWindowDimensions,
-  type StyleProp,
-  type ViewStyle,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { Image as ExpoImage } from 'expo-image';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { useThemeColor } from '@/hooks/use-theme-color';
 import { useAuth } from '@/contexts/auth-context';
 import { useFoodItemList, useKitchenSettings } from '@/api/hooks';
 import { useCartStore } from '@/store/cart';
 import type { FoodItemEntity, FoodItemVariant, NewFoodItemEntity } from '@/api/food-menu';
 import CartScreen from '@/components/cart-screen';
-import { router } from 'expo-router';
-
-const ORANGE = '#FF6B35';
-const ORANGE_SOFT = '#FFF3EC';
-const TOP_PICK_GOLD = '#FFC94A';
 
 const formatClock = (hour: number, min: number) => {
   const period = hour >= 12 ? 'PM' : 'AM';
@@ -35,30 +29,16 @@ const formatClock = (hour: number, min: number) => {
 };
 
 const formatCategoryLabel = (value: string) => {
-  if (value === 'all') {
-    return 'All';
-  }
-
-  return value
-    .toLowerCase()
-    .split('_')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+  if (value === 'TOP_PICKS') return 'Top Picks';
+  return value.toLowerCase().split('_').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
 };
 
-export default function MenuScreen() {
-  const { user } = useAuth();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+const isUsefulDescription = (value?: string) => Boolean(value && value.trim() && value !== 'NA');
 
-  const borderColor = useThemeColor({}, 'border');
-  const placeholderColor = useThemeColor({}, 'placeholder');
-  const backgroundColor = useThemeColor({}, 'background');
-  const cardColor = useThemeColor({}, 'card');
-  const cardTextColor = useThemeColor({}, 'cardText');
-  const mutedTextColor = useThemeColor({}, 'mutedText');
-  const mutedBgColor = useThemeColor({}, 'mutedBg');
-  const secondaryColor = useThemeColor({}, 'secondary');
+export default function MenuScreen() {
+  const { user, logout } = useAuth();
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
 
   const staffFoodQuery = useFoodItemList(user?.hotelId || '');
   const staffKitchenQuery = useKitchenSettings(user?.shortId || '');
@@ -73,137 +53,119 @@ export default function MenuScreen() {
   const isOrderFormOpen = useCartStore((s) => s.isOrderFormOpen);
   const setIsOrderFormOpen = useCartStore((s) => s.setIsOrderFormOpen);
 
-  const { logout } = useAuth();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
+  const [variantModal, setVariantModal] = useState<FoodItemEntity | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState('');
+  const [detailItem, setDetailItem] = useState<FoodItemEntity | null>(null);
 
   useEffect(() => {
     if (staffFoodQuery.error?.message === 'SESSION_EXPIRED') {
       logout();
       router.replace('/login');
     }
-  }, [staffFoodQuery.error]);
+  }, [logout, staffFoodQuery.error]);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [variantModal, setVariantModal] = useState<FoodItemEntity | null>(null);
-  const [selectedVariantId, setSelectedVariantId] = useState('');
-
-  const featuredCardWidth = Math.min(260, width * 0.72);
-
-  const { foodItems, topPicks, categories, variantsByItemId, categoryCounts } = useMemo(() => {
+  const { foodItems, categories, variantsByItemId, categoryCounts } = useMemo(() => {
     const apiItems: NewFoodItemEntity[] = foodItemData || [];
-    const topPickIdSet = new Set<string>();
     const uniqueMap = new Map<string, FoodItemEntity>();
 
     apiItems.forEach(({ foodItem }) => {
-      const itemId = foodItem.itemId;
-      if (foodItem.itemSubType === 'TOP_PICKS') {
-        topPickIdSet.add(itemId);
-      }
-
-      const existing = uniqueMap.get(itemId);
-      if (!existing) {
-        uniqueMap.set(itemId, foodItem);
-      } else if (existing.itemSubType === 'TOP_PICKS' && foodItem.itemSubType !== 'TOP_PICKS') {
-        uniqueMap.set(itemId, foodItem);
+      const existing = uniqueMap.get(foodItem.itemId);
+      if (!existing || (existing.itemSubType === 'TOP_PICKS' && foodItem.itemSubType !== 'TOP_PICKS')) {
+        uniqueMap.set(foodItem.itemId, foodItem);
       }
     });
 
     const categorySet = new Set<string>();
-    const counts: Record<string, number> = { all: 0 };
+    let topPicksCount = 0;
+    const counts: Record<string, number> = {};
 
     uniqueMap.forEach((item) => {
-      counts.all += 1;
-      if (item.itemSubType && item.itemSubType !== 'TOP_PICKS') {
+      if (item.itemSubType === 'TOP_PICKS') {
+        topPicksCount += 1;
+      } else if (item.itemSubType) {
         categorySet.add(item.itemSubType);
         counts[item.itemSubType] = (counts[item.itemSubType] || 0) + 1;
       }
     });
 
+    if (topPicksCount > 0) {
+      counts['TOP_PICKS'] = topPicksCount;
+      categorySet.add('TOP_PICKS');
+    }
+
     const vars: Record<string, FoodItemVariant[]> = {};
     apiItems.forEach((item) => {
-      vars[item.foodItem.itemId] = (item.variants || []).filter((variant) => variant.active);
+      vars[item.foodItem.itemId] = (item.variants || []).filter((v) => v.active);
     });
 
-    const picks = Array.from(uniqueMap.values()).filter(
-      (item) => topPickIdSet.has(item.itemId) || item.itemSubType === 'TOP_PICKS',
-    );
+    const sortedCategories = Array.from(categorySet).sort();
+    const topPicksIdx = sortedCategories.indexOf('TOP_PICKS');
+    if (topPicksIdx > -1) {
+      sortedCategories.splice(topPicksIdx, 1);
+      sortedCategories.unshift('TOP_PICKS');
+    }
 
     return {
       foodItems: Array.from(uniqueMap.values()),
-      topPicks: picks,
-      categories: ['all', ...Array.from(categorySet).sort()],
+      categories: sortedCategories,
       variantsByItemId: vars,
       categoryCounts: counts,
     };
   }, [foodItemData]);
 
+  const topPicksItems = useMemo(() => {
+    return foodItems.filter((item) => item.itemSubType === 'TOP_PICKS');
+  }, [foodItems]);
+
   const filteredItems = useMemo(() => {
     let items = foodItems;
-
-    if (selectedCategory !== 'all') {
-      items = items.filter((item) => item.itemSubType === selectedCategory);
-    }
 
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
       items = items.filter(
         (item) =>
           item.itemName.toLowerCase().includes(query) ||
-          item.itemSubType.toLowerCase().includes(query),
+          item.itemSubType.toLowerCase().includes(query) ||
+          item.itemDesc.toLowerCase().includes(query),
       );
+    } else if (selectedCategory) {
+      items = items.filter((item) => item.itemSubType === selectedCategory);
     }
 
     return items;
   }, [foodItems, searchQuery, selectedCategory]);
 
   const isKitchenOpen = useMemo(() => {
-    if (!kitchenData) {
-      return true;
-    }
-
+    if (!kitchenData) return true;
     const now = new Date();
     const currentMins = now.getHours() * 60 + now.getMinutes();
     const morningOn = kitchenData.morningOnHour * 60 + kitchenData.morningOnMin;
-    const morningOff = kitchenData.morningOffHour * 60 + kitchenData.morningOffMin;
+    const morningOff = kitchenData.morningOffHour * 60 + kitchenData.morningOnMin;
     const eveningOn = kitchenData.eveningOnHour * 60 + kitchenData.eveningOnMin;
     const eveningOff = kitchenData.eveningOffHour * 60 + kitchenData.eveningOffMin;
-
-    return (
-      (currentMins >= morningOn && currentMins < morningOff) ||
-      (currentMins >= eveningOn && currentMins < eveningOff)
-    );
+    return (currentMins >= morningOn && currentMins < morningOff) || (currentMins >= eveningOn && currentMins < eveningOff);
   }, [kitchenData]);
 
   const kitchenHoursLabel = useMemo(() => {
-    if (!kitchenData) {
-      return null;
-    }
-
-    return `${formatClock(kitchenData.morningOnHour, kitchenData.morningOnMin)} - ${formatClock(
-      kitchenData.morningOffHour,
-      kitchenData.morningOffMin,
-    )}  |  ${formatClock(kitchenData.eveningOnHour, kitchenData.eveningOnMin)} - ${formatClock(
-      kitchenData.eveningOffHour,
-      kitchenData.eveningOffMin,
-    )}`;
+    if (!kitchenData) return null;
+    return `${formatClock(kitchenData.morningOnHour, kitchenData.morningOnMin)}-${formatClock(kitchenData.morningOffHour, kitchenData.morningOffMin)} | ${formatClock(kitchenData.eveningOnHour, kitchenData.eveningOnMin)}-${formatClock(kitchenData.eveningOffHour, kitchenData.eveningOffMin)}`;
   }, [kitchenData]);
 
-  const activeCategoryLabel = formatCategoryLabel(selectedCategory);
-  const resultSummary = searchQuery.trim()
-    ? `${filteredItems.length} result${filteredItems.length === 1 ? '' : 's'} for "${searchQuery.trim()}"`
-    : selectedCategory === 'all'
-      ? `${foodItems.length} dishes ready to explore`
-      : `${filteredItems.length} ${activeCategoryLabel.toLowerCase()} dish${filteredItems.length === 1 ? '' : 'es'}`;
+  const restaurantName = user?.hotelName || 'Grubzo Kitchen';
+  const activeCategoryLabel = selectedCategory ? formatCategoryLabel(selectedCategory) : 'Menu';
+
+  const totalCartItems = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const totalCartAmount = cartItems.reduce((sum, item) => sum + (parseFloat(item.itemRate) || 0) * item.quantity, 0);
 
   const getQuantity = useCallback(
     (itemId: string, hasVariants: boolean) => {
       if (hasVariants) {
-        return cartItems
-          .filter((cartItem) => cartItem.baseItemId === itemId)
-          .reduce((sum, cartItem) => sum + cartItem.quantity, 0);
+        return cartItems.filter((ci) => ci.baseItemId === itemId).reduce((sum, ci) => sum + ci.quantity, 0);
       }
-
-      return cartItems.find((cartItem) => cartItem.itemId === itemId)?.quantity || 0;
+      return cartItems.find((ci) => ci.itemId === itemId)?.quantity || 0;
     },
     [cartItems],
   );
@@ -211,7 +173,6 @@ export default function MenuScreen() {
   const handleAdd = useCallback(
     (item: FoodItemEntity) => {
       const variants = variantsByItemId[item.itemId];
-
       if (variants && variants.length > 1) {
         setVariantModal(item);
         setSelectedVariantId(variants[0]?.variantId || '');
@@ -225,17 +186,10 @@ export default function MenuScreen() {
   );
 
   const confirmVariant = useCallback(() => {
-    if (!variantModal) {
-      return;
-    }
-
+    if (!variantModal) return;
     const variants = variantsByItemId[variantModal.itemId] || [];
-    const variant = variants.find((value) => value.variantId === selectedVariantId);
-
-    if (variant) {
-      addToCart(variantModal, variant);
-    }
-
+    const variant = variants.find((v) => v.variantId === selectedVariantId);
+    if (variant) addToCart(variantModal, variant);
     setVariantModal(null);
     setSelectedVariantId('');
   }, [addToCart, selectedVariantId, variantModal, variantsByItemId]);
@@ -243,542 +197,343 @@ export default function MenuScreen() {
   const getDisplayPrice = useCallback(
     (item: FoodItemEntity) => {
       const variants = variantsByItemId[item.itemId] || [];
-
-      if (variants.length === 1) {
-        return `₹${variants[0].price}`;
-      }
-
-      if (variants.length > 1) {
-        return `₹${variants[0].price}+`;
-      }
-
+      if (variants.length >= 1) return `₹${variants[0].price}`;
       return `₹${item.itemRate}`;
     },
     [variantsByItemId],
   );
 
-  const totalCartItems = cartItems.reduce((sum, item) => sum + item.quantity, 0);
-  const totalCartAmount = cartItems.reduce(
-    (sum, item) => sum + (parseFloat(item.itemRate) || 0) * item.quantity,
-    0,
-  );
-
-  const renderFoodCard = (item: FoodItemEntity, style?: StyleProp<ViewStyle>) => {
-    const variants = variantsByItemId[item.itemId] || [];
-    const hasVariants = variants.length > 0;
-    const quantity = getQuantity(item.itemId, hasVariants);
-    const imageUrl = item.foodPhoto && item.foodPhoto.length > 0 ? item.foodPhoto[0] : null;
-    const helperLabel =
-      variants.length > 1
-        ? `${variants.length} sizes`
-        : variants.length === 1
-          ? variants[0].portionName
-          : formatCategoryLabel(item.itemSubType);
+  const renderQuantityControl = (item: FoodItemEntity, quantity: number, disabled = false) => {
+    if (quantity === 0) {
+      return (
+        <TouchableOpacity
+          style={[styles.addButton, disabled && styles.disabledButton]}
+          onPress={(e) => { e.stopPropagation(); handleAdd(item); }}
+          disabled={disabled}
+          activeOpacity={0.85}>
+          <ThemedText style={styles.addButtonText}>{t('menu.add')}</ThemedText>
+        </TouchableOpacity>
+      );
+    }
 
     return (
-      <View
-        key={item.itemId}
-        style={[
-          styles.card,
-          {
-            backgroundColor: cardColor,
-            borderColor,
-            shadowColor: '#000000',
-          },
-          style,
-        ]}>
-        <View style={[styles.cardImageWrap, { backgroundColor: mutedBgColor }]}>
-          {imageUrl ? (
-            <Image source={{ uri: imageUrl }} style={styles.cardImage} resizeMode="cover" />
-          ) : (
-            <View style={[styles.cardPlaceholder, { backgroundColor: mutedBgColor }]}>
-              <IconSymbol name="fork.knife" size={24} color={mutedTextColor} />
-            </View>
-          )}
-
-          {item.itemSubType === 'TOP_PICKS' && (
-            <View style={styles.topBadge}>
-              <IconSymbol name="star" size={9} color="#4B2E00" />
-              <ThemedText style={styles.topBadgeText}>Pick</ThemedText>
-            </View>
-          )}
-        </View>
-
-        <View style={styles.cardBody}>
-          <View style={styles.cardMetaRow}>
-            <View style={[styles.cardMetaPill, { backgroundColor: mutedBgColor }]}>
-              <ThemedText style={[styles.cardMetaPillText, { color: mutedTextColor }]}>
-                {formatCategoryLabel(item.itemSubType)}
-              </ThemedText>
-            </View>
-            {hasVariants ? (
-              <ThemedText style={[styles.cardMetaHint, { color: ORANGE }]}>
-                {helperLabel}
-              </ThemedText>
-            ) : null}
-          </View>
-
-          <ThemedText style={[styles.cardName, { color: cardTextColor }]} numberOfLines={1}>
-            {item.itemName}
-          </ThemedText>
-
-          {item.itemDesc && item.itemDesc !== 'NA' ? (
-            <ThemedText style={[styles.cardDesc, { color: mutedTextColor }]} numberOfLines={1}>
-              {item.itemDesc}
-            </ThemedText>
-          ) : null}
-
-          <View style={styles.cardFooter}>
-            <ThemedText style={[styles.cardPrice, { color: cardTextColor }]}>
-              {getDisplayPrice(item)}
-            </ThemedText>
-
-            {quantity === 0 ? (
-              <TouchableOpacity
-                style={[
-                  styles.addBtn,
-                  {
-                    backgroundColor: isKitchenOpen ? ORANGE : secondaryColor,
-                    opacity: isKitchenOpen ? 1 : 0.6,
-                  },
-                ]}
-                onPress={() => handleAdd(item)}
-                disabled={!isKitchenOpen}
-                activeOpacity={0.8}>
-                <ThemedText style={styles.addBtnText}>ADD</ThemedText>
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.qtyRow}>
-                <TouchableOpacity
-                  style={styles.qtyBtn}
-                  onPress={() => decrementQuantity(item.itemId)}
-                  activeOpacity={0.8}>
-                  <ThemedText style={styles.qtyBtnText}>−</ThemedText>
-                </TouchableOpacity>
-                <ThemedText style={styles.qtyNum}>{quantity}</ThemedText>
-                <TouchableOpacity
-                  style={styles.qtyBtn}
-                  onPress={() => handleAdd(item)}
-                  activeOpacity={0.8}>
-                  <ThemedText style={styles.qtyBtnText}>+</ThemedText>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-        </View>
+      <View style={styles.qtyControl}>
+        <TouchableOpacity style={styles.qtyBtn} onPress={(e) => { e.stopPropagation(); decrementQuantity(item.itemId); }} activeOpacity={0.85}>
+          <ThemedText style={styles.qtyBtnText}>-</ThemedText>
+        </TouchableOpacity>
+        <ThemedText style={styles.qtyValue}>{quantity}</ThemedText>
+        <TouchableOpacity style={styles.qtyBtn} onPress={(e) => { e.stopPropagation(); handleAdd(item); }} activeOpacity={0.85}>
+          <ThemedText style={styles.qtyBtnText}>+</ThemedText>
+        </TouchableOpacity>
       </View>
     );
   };
 
-  const renderFeaturedCard = (item: FoodItemEntity) => {
+  const renderMenuItem = (item: FoodItemEntity) => {
     const variants = variantsByItemId[item.itemId] || [];
     const hasVariants = variants.length > 0;
     const quantity = getQuantity(item.itemId, hasVariants);
-    const imageUrl = item.foodPhoto && item.foodPhoto.length > 0 ? item.foodPhoto[0] : null;
+    const imageUrl = (item.foodPhoto || []).find((url) => url && url.trim()) || undefined;
 
     return (
-      <View
+      <TouchableOpacity
         key={item.itemId}
-        style={[
-          styles.featuredCard,
-          {
-            backgroundColor: cardColor,
-            borderColor,
-            shadowColor: '#000000',
-          },
-        ]}>
-        <View style={[styles.featuredImageWrap, { backgroundColor: mutedBgColor }]}>
-          {imageUrl ? (
-            <Image source={{ uri: imageUrl }} style={styles.featuredImage} resizeMode="cover" />
-          ) : (
-            <View style={[styles.featuredPlaceholder, { backgroundColor: mutedBgColor }]}>
-              <IconSymbol name="fork.knife" size={28} color={mutedTextColor} />
-            </View>
-          )}
-
-          <View style={styles.featuredImageShade} />
-
-          {item.itemSubType === 'TOP_PICKS' && (
-            <View style={styles.featuredBadge}>
-              <IconSymbol name="star" size={10} color="#4B2E00" />
-              <ThemedText style={styles.featuredBadgeText}>Top Pick</ThemedText>
-            </View>
-          )}
-
-          {quantity > 0 && (
-            <View style={styles.featuredQtyBadge}>
-              <ThemedText style={styles.featuredQtyBadgeText}>{quantity}</ThemedText>
-            </View>
-          )}
+        style={styles.menuItem}
+        onPress={() => setDetailItem(item)}
+        activeOpacity={0.7}>
+        <View style={styles.itemInfo}>
+          <ThemedText style={styles.itemName} numberOfLines={2}>{item.itemName}</ThemedText>
+          <ThemedText style={styles.itemPrice}>{getDisplayPrice(item)}</ThemedText>
+          {isUsefulDescription(item.itemDesc) ? (
+            <ThemedText style={styles.itemDesc} numberOfLines={2}>{item.itemDesc}</ThemedText>
+          ) : null}
         </View>
 
-        <View style={styles.featuredBody}>
-          <ThemedText style={[styles.featuredName, { color: cardTextColor }]} numberOfLines={1}>
-            {item.itemName}
-          </ThemedText>
-
-          <View style={styles.featuredFooter}>
-            <View>
-              <ThemedText style={[styles.featuredPriceLabel, { color: mutedTextColor }]}>
-                Starting at
-              </ThemedText>
-              <ThemedText style={[styles.featuredPrice, { color: cardTextColor }]}>
-                {getDisplayPrice(item)}
-              </ThemedText>
-            </View>
-
-            {quantity === 0 ? (
-              <TouchableOpacity
-                style={[
-                  styles.featuredAddBtn,
-                  {
-                    backgroundColor: isKitchenOpen ? ORANGE_SOFT : secondaryColor,
-                    borderColor: isKitchenOpen ? ORANGE : borderColor,
-                    opacity: isKitchenOpen ? 1 : 0.6,
-                  },
-                ]}
-                onPress={() => handleAdd(item)}
-                disabled={!isKitchenOpen}
-                activeOpacity={0.8}>
-                <ThemedText
-                  style={[
-                    styles.featuredAddBtnText,
-                    { color: isKitchenOpen ? ORANGE : mutedTextColor },
-                  ]}>
-                  ADD
-                </ThemedText>
-              </TouchableOpacity>
+        <View style={styles.itemRight}>
+          <View style={styles.itemImageWrap}>
+            {imageUrl ? (
+              <ExpoImage source={{ uri: imageUrl }} style={styles.itemImage} contentFit="cover" placeholder={{ blurhash: 'L6PZfSi_.AyE_3t7t6D**0o#DgR4' }} />
             ) : (
-              <View style={styles.featuredQtyRow}>
-                <TouchableOpacity
-                  style={styles.featuredQtyBtn}
-                  onPress={() => decrementQuantity(item.itemId)}
-                  activeOpacity={0.8}>
-                  <ThemedText style={styles.featuredQtyBtnText}>−</ThemedText>
-                </TouchableOpacity>
-                <ThemedText style={styles.featuredQtyNum}>{quantity}</ThemedText>
-                <TouchableOpacity
-                  style={styles.featuredQtyBtn}
-                  onPress={() => handleAdd(item)}
-                  activeOpacity={0.8}>
-                  <ThemedText style={styles.featuredQtyBtnText}>+</ThemedText>
-                </TouchableOpacity>
+              <View style={styles.itemPlaceholder}>
+                <IconSymbol name="fork.knife" size={20} color="#555" />
               </View>
             )}
           </View>
+          {renderQuantityControl(item, quantity, !isKitchenOpen)}
+          {hasVariants ? <ThemedText style={styles.customisable}>customisable</ThemedText> : null}
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
   if (isLoading) {
     return (
-        <ThemedView style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={ORANGE} />
-          <ThemedText style={styles.loadingText}>Loading today&apos;s menu...</ThemedText>
-        </ThemedView>
+      <ThemedView style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#13a861" />
+        <ThemedText style={styles.loadingText}>{t('menu.loadingMenu')}</ThemedText>
+      </ThemedView>
     );
   }
 
   return (
     <ThemedView style={styles.container}>
-      <View style={[styles.backgroundGlow, styles.backgroundGlowPrimary]} />
-      <View style={[styles.backgroundGlow, styles.backgroundGlowSecondary]} />
-
-      <ScrollView
-        style={styles.scrollArea}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: insets.top + 12,
-            paddingBottom: totalCartItems > 0 ? insets.bottom + 176 : insets.bottom + 120,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.heroHeader}>
-          <View style={styles.heroCopy}>
-            <ThemedText style={[styles.heroEyebrow, { color: mutedTextColor }]}>
-              Freshly prepared
-            </ThemedText>
-            <ThemedText style={[styles.headerTitle, { color: cardTextColor }]}>Menu</ThemedText>
-            <ThemedText style={[styles.heroSubtext, { color: mutedTextColor }]}>
-              {foodItems.length} dishes across {Math.max(categories.length - 1, 0)} categories
-            </ThemedText>
-          </View>
-
-          <View
-            style={[
-              styles.heroStatusChip,
-              {
-                backgroundColor: isKitchenOpen ? '#E9F7EF' : '#FFF1F0',
-                borderColor: isKitchenOpen ? '#B7E4C7' : '#F7C8C4',
-              },
-            ]}>
-            <IconSymbol
-              name={isKitchenOpen ? 'checkmark.circle' : 'info.circle'}
-              size={16}
-              color={isKitchenOpen ? '#2E7D32' : '#C62828'}
-            />
-            <ThemedText
-              style={[
-                styles.heroStatusChipText,
-                { color: isKitchenOpen ? '#2E7D32' : '#C62828' },
-              ]}>
-              {isKitchenOpen ? 'Open now' : 'Closed now'}
-            </ThemedText>
-          </View>
-        </View>
-
-        {kitchenHoursLabel ? (
-          <View
-            style={[
-              styles.infoStrip,
-              {
-                backgroundColor: cardColor,
-                borderColor,
-              },
-            ]}>
-            <View style={[styles.infoStripIcon, { backgroundColor: ORANGE_SOFT }]}>
-              <IconSymbol name="history" size={16} color={ORANGE} />
-            </View>
-            <View style={styles.infoStripCopy}>
-              <ThemedText style={[styles.infoStripTitle, { color: cardTextColor }]}>
-                Kitchen Hours
-              </ThemedText>
-              <ThemedText style={[styles.infoStripValue, { color: mutedTextColor }]}>
-                {kitchenHoursLabel}
-              </ThemedText>
-            </View>
-          </View>
-        ) : null}
-
-        <View
-          style={[
-            styles.searchWrap,
-            {
-              borderColor,
-              backgroundColor: cardColor,
-            },
-          ]}>
-          <View style={[styles.searchIconWrap, { backgroundColor: mutedBgColor }]}>
-            <IconSymbol name="magnifyingglass" size={18} color={placeholderColor} />
-          </View>
-
+      <View style={[styles.headerBar, { paddingTop: insets.top + 8 }]}>
+        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()} activeOpacity={0.82}>
+          <IconSymbol name="arrow.left" size={20} color="#fff" />
+        </TouchableOpacity>
+        <View style={styles.searchBar}>
+          <IconSymbol name="magnifyingglass" size={16} color="#888" />
           <TextInput
-            style={[styles.searchInput, { color: cardTextColor }]}
-            placeholder="Search biryani, breads, curry..."
-            placeholderTextColor={placeholderColor}
+            style={styles.searchInput}
+            placeholder={`Search ${restaurantName}`}
+            placeholderTextColor="#888"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
-
           {searchQuery ? (
-            <TouchableOpacity
-              onPress={() => setSearchQuery('')}
-              style={[styles.searchCountChip, { backgroundColor: mutedBgColor }]}
-              activeOpacity={0.8}>
-              <IconSymbol name="xmark.circle" size={16} color={mutedTextColor} />
+            <TouchableOpacity onPress={() => setSearchQuery('')} activeOpacity={0.8}>
+              <IconSymbol name="xmark.circle" size={16} color="#888" />
             </TouchableOpacity>
-          ) : (
-            <View style={[styles.searchCountChip, { backgroundColor: mutedBgColor }]}>
-              <ThemedText style={[styles.searchCountText, { color: mutedTextColor }]}>
-                {foodItems.length}
-              </ThemedText>
-            </View>
-          )}
+          ) : null}
         </View>
+      </View>
 
-        {topPicks.length > 0 && !searchQuery && selectedCategory === 'all' ? (
-          <View
-            style={[
-              styles.topPicksSection,
-              {
-                backgroundColor: cardColor,
-                borderColor,
-              },
-            ]}>
-            <View style={styles.topPicksHeader}>
-              <View style={styles.topPicksHeaderLeft}>
-                <View style={styles.topPicksIconWrap}>
-                  <IconSymbol name="star" size={17} color="#5A3D00" />
-                </View>
-                <View>
-                  <ThemedText style={[styles.topPicksTitle, { color: cardTextColor }]}>
-                    Top Picks
-                  </ThemedText>
-                  <ThemedText style={[styles.topPicksSub, { color: mutedTextColor }]}>
-                    Chef&apos;s special picks for today
-                  </ThemedText>
-                </View>
-              </View>
-              <View style={[styles.topPicksCount, { backgroundColor: ORANGE_SOFT }]}>
-                <ThemedText style={styles.topPicksCountText}>{topPicks.length}</ThemedText>
-              </View>
-            </View>
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: totalCartItems > 0 ? insets.bottom + 120 : insets.bottom + 60 }}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.topPicksScroll}>
-              {topPicks.map((item) => (
-                  <View key={item.itemId} style={{ width: featuredCardWidth }}>
-                    {renderFeaturedCard(item)}
-                  </View>
-                ))}
-            </ScrollView>
+        <View style={styles.kitchenInfo}>
+          <View style={styles.kitchenRow}>
+            <ThemedText style={styles.restaurantNameText} numberOfLines={1}>{restaurantName}</ThemedText>
           </View>
-        ) : null}
-
-        <View style={styles.sectionHeadingRow}>
-          <View style={styles.sectionHeadingCopy}>
-            <ThemedText style={[styles.sectionTitle, { color: cardTextColor }]}>
-              {selectedCategory === 'all' && !searchQuery
-                ? 'All Dishes'
-                : searchQuery
-                  ? 'Search Results'
-                  : activeCategoryLabel}
+          <View style={styles.kitchenMeta}>
+            <IconSymbol name="flame" size={14} color={isKitchenOpen ? '#4ade80' : '#ef4444'} />
+            <ThemedText style={[styles.kitchenStatus, { color: isKitchenOpen ? '#4ade80' : '#ef4444' }]}>
+              {isKitchenOpen ? 'Open' : t('menu.closedNow')}
             </ThemedText>
-            <ThemedText style={[styles.sectionSubtext, { color: mutedTextColor }]}>
-              {resultSummary}
-            </ThemedText>
+            {kitchenHoursLabel ? (
+              <ThemedText style={styles.kitchenHours}>{kitchenHoursLabel}</ThemedText>
+            ) : null}
           </View>
         </View>
 
-        <View style={styles.gridWrap}>
-          {filteredItems.length === 0 ? (
-            <View
-              style={[
-                styles.emptyState,
-                {
-                  backgroundColor: cardColor,
-                  borderColor,
-                },
-              ]}>
-              <View style={[styles.emptyStateIcon, { backgroundColor: ORANGE_SOFT }]}>
-                <IconSymbol name="fork.knife" size={30} color={ORANGE} />
-              </View>
-              <ThemedText style={[styles.emptyTitle, { color: cardTextColor }]}>
-                No dishes found
-              </ThemedText>
-              <ThemedText style={[styles.emptySub, { color: mutedTextColor }]}>
-                Try a different search or pick another category.
-              </ThemedText>
-            </View>
-          ) : (
-            <View style={styles.grid}>
-              {filteredItems.map((item) => (
-                <View key={item.itemId}>
-                  {renderFoodCard(item)}
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-      </ScrollView>
-
-      <View
-        style={[
-          styles.stickyCategories,
-          {
-            backgroundColor: backgroundColor,
-            borderBottomColor: borderColor,
-          },
-        ]}>
-        <View style={styles.sectionHeadingRow}>
-          <View>
-            <ThemedText style={[styles.sectionTitle, { color: cardTextColor }]}>
-              Browse Categories
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
+          <TouchableOpacity
+            style={[styles.categoryChip, !selectedCategory && styles.categoryChipActive]}
+            onPress={() => setSelectedCategory(null)}
+            activeOpacity={0.82}>
+            <ThemedText style={[styles.categoryChipText, !selectedCategory && styles.categoryChipTextActive]}>
+              All
             </ThemedText>
-            <ThemedText style={[styles.sectionSubtext, { color: mutedTextColor }]}>
-              Jump into what you&apos;re craving
-            </ThemedText>
-          </View>
-          <View style={[styles.sectionCountBadge, { backgroundColor: ORANGE_SOFT }]}>
-            <ThemedText style={styles.sectionCountBadgeText}>
-              {Math.max(categories.length - 1, 0)}
-            </ThemedText>
-          </View>
-        </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.catWrap}>
+          </TouchableOpacity>
           {categories.map((category) => {
             const selected = selectedCategory === category;
-
+            const isTopPicks = category === 'TOP_PICKS';
             return (
               <TouchableOpacity
                 key={category}
-                style={[
-                  styles.catPill,
-                  {
-                    backgroundColor: selected ? ORANGE : cardColor,
-                    borderColor: selected ? ORANGE : borderColor,
-                  },
-                ]}
+                style={[styles.categoryChip, selected && styles.categoryChipActive, isTopPicks && !selected && styles.categoryChipTopPicks]}
                 onPress={() => setSelectedCategory(category)}
-                activeOpacity={0.85}>
-                <ThemedText
-                  style={[
-                    styles.catPillLabel,
-                    { color: selected ? '#FFFFFF' : cardTextColor },
-                  ]}>
-                  {formatCategoryLabel(category)}
+                activeOpacity={0.82}>
+                <ThemedText style={[styles.categoryChipText, selected && styles.categoryChipTextActive, isTopPicks && !selected && styles.categoryChipTextTopPicks]}>
+                  {isTopPicks ? '★ ' : ''}{formatCategoryLabel(category)}
                 </ThemedText>
-                <View
-                  style={[
-                    styles.catCount,
-                    {
-                      backgroundColor: selected ? 'rgba(255,255,255,0.18)' : mutedBgColor,
-                    },
-                  ]}>
-                  <ThemedText
-                    style={[
-                      styles.catCountText,
-                      { color: selected ? '#FFFFFF' : mutedTextColor },
-                    ]}>
-                    {categoryCounts[category] || 0}
-                  </ThemedText>
-                </View>
               </TouchableOpacity>
             );
           })}
         </ScrollView>
-      </View>
 
-      {totalCartItems > 0 ? (
+        {!selectedCategory && topPicksItems.length > 0 ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionHeaderText}>
+                <IconSymbol name="star" size={14} color="#d6aa42" />
+                <ThemedText style={styles.sectionTitle}>Top Picks</ThemedText>
+              </View>
+              <ThemedText style={styles.sectionCount}>{topPicksItems.length}</ThemedText>
+            </View>
+            {topPicksItems.map(renderMenuItem)}
+
+            <View style={styles.sectionHeader}>
+              <ThemedText style={styles.sectionTitle}>All Items</ThemedText>
+              <ThemedText style={styles.sectionCount}>{filteredItems.length}</ThemedText>
+            </View>
+            {filteredItems.length === 0 ? (
+              <View style={styles.emptyState}>
+                <IconSymbol name="fork.knife" size={28} color="#555" />
+                <ThemedText style={styles.emptyTitle}>{t('menu.noDishes')}</ThemedText>
+                <ThemedText style={styles.emptySub}>{t('menu.tryDifferent')}</ThemedText>
+              </View>
+            ) : (
+              filteredItems.map(renderMenuItem)
+            )}
+          </>
+        ) : (
+          <>
+            <View style={styles.sectionHeader}>
+              <ThemedText style={styles.sectionTitle}>{activeCategoryLabel}</ThemedText>
+              <ThemedText style={styles.sectionCount}>{filteredItems.length}</ThemedText>
+            </View>
+
+            {filteredItems.length === 0 ? (
+              <View style={styles.emptyState}>
+                <IconSymbol name="fork.knife" size={28} color="#555" />
+                <ThemedText style={styles.emptyTitle}>{t('menu.noDishes')}</ThemedText>
+                <ThemedText style={styles.emptySub}>{t('menu.tryDifferent')}</ThemedText>
+              </View>
+            ) : (
+              filteredItems.map(renderMenuItem)
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      <TouchableOpacity
+        style={[styles.menuButton, { bottom: totalCartItems > 0 ? insets.bottom + 60 : insets.bottom + 16 }]}
+        onPress={() => setIsCategoryMenuOpen(true)}
+        activeOpacity={0.9}>
+        <IconSymbol name="fork.knife" size={16} color="#fff" />
+        <ThemedText style={styles.menuButtonText}>Menu</ThemedText>
+      </TouchableOpacity>
+
+      {totalCartItems > 0 && (
         <TouchableOpacity
-          style={[
-            styles.cartBar,
-            {
-              bottom: insets.bottom + 76,
-            },
-          ]}
+          style={[styles.cartBar, { bottom: insets.bottom + 8 }]}
           onPress={() => setIsOrderFormOpen(true)}
           activeOpacity={0.92}>
-          <View style={styles.cartBarLeft}>
-            <View style={styles.cartBarIcon}>
-              <IconSymbol name="bag" size={20} color="#FFFFFF" />
-            </View>
-            <View>
-              <ThemedText style={styles.cartBarCount}>
-                {totalCartItems} item{totalCartItems !== 1 ? 's' : ''} in cart
-              </ThemedText>
-              <ThemedText style={styles.cartBarCaption}>Ready to review</ThemedText>
-            </View>
-          </View>
-
-          <View style={styles.cartBarRight}>
-            <ThemedText style={styles.cartBarAmt}>
-              ₹{totalCartAmount.toLocaleString('en-IN')}
+          <View style={styles.cartBarContent}>
+            <IconSymbol name="bag" size={18} color="#fff" />
+            <ThemedText style={styles.cartBarText}>
+              {t('menu.itemsInCart', { count: totalCartItems })} | ₹{totalCartAmount.toLocaleString('en-IN')}
             </ThemedText>
-            <View style={styles.cartBarBtn}>
-              <ThemedText style={styles.cartBarBtnLabel}>View Cart</ThemedText>
-            </View>
           </View>
+          <IconSymbol name="chevron.right" size={18} color="#fff" />
         </TouchableOpacity>
+      )}
+
+      <Modal
+        visible={isCategoryMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsCategoryMenuOpen(false)}>
+        <TouchableOpacity
+          style={styles.categoryOverlay}
+          activeOpacity={1}
+          onPress={() => setIsCategoryMenuOpen(false)}>
+          <View style={styles.categorySheet}>
+            {categories.map((category) => {
+              const selected = selectedCategory === category;
+              return (
+                <TouchableOpacity
+                  key={category}
+                  style={styles.categoryOption}
+                  onPress={() => {
+                    setSelectedCategory(category);
+                    setIsCategoryMenuOpen(false);
+                  }}
+                  activeOpacity={0.82}>
+                  <ThemedText style={[styles.categoryName, selected && styles.categoryNameActive]}>
+                    {formatCategoryLabel(category)}
+                  </ThemedText>
+                  <ThemedText style={[styles.categoryCount, selected && styles.categoryNameActive]}>
+                    {categoryCounts[category] || 0}
+                  </ThemedText>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <TouchableOpacity
+            style={styles.closeCategory}
+            onPress={() => setIsCategoryMenuOpen(false)}
+            activeOpacity={0.86}>
+            <ThemedText style={styles.closeCategoryText}>Close</ThemedText>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
+      {detailItem ? (
+        <Modal
+          visible
+          transparent
+          animationType="slide"
+          onRequestClose={() => setDetailItem(null)}>
+          <TouchableOpacity
+            style={styles.detailOverlay}
+            activeOpacity={1}
+            onPress={() => setDetailItem(null)}>
+            <TouchableOpacity
+              style={[styles.detailSheet, { paddingBottom: insets.bottom + 16 }]}
+              activeOpacity={1}>
+              <View style={styles.detailHandle} />
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {(() => {
+                  const detailImageUrl = (detailItem.foodPhoto || []).find((url) => url && url.trim());
+                  return detailImageUrl ? (
+                    <ExpoImage
+                      source={{ uri: detailImageUrl }}
+                      style={styles.detailImage}
+                      contentFit="cover"
+                      placeholder={{ blurhash: 'L6PZfSi_.AyE_3t7t6D**0o#DgR4' }}
+                    />
+                  ) : (
+                    <View style={styles.detailImagePlaceholder}>
+                      <IconSymbol name="fork.knife" size={40} color="#666" />
+                    </View>
+                  );
+                })()}
+                <View style={styles.detailContent}>
+                  <ThemedText style={styles.detailName}>{detailItem.itemName}</ThemedText>
+                  <ThemedText style={styles.detailPrice}>{getDisplayPrice(detailItem)}</ThemedText>
+                  {(variantsByItemId[detailItem.itemId] || []).length > 1 && (
+                    <ThemedText style={styles.detailVariants}>
+                      {(variantsByItemId[detailItem.itemId] || []).length} portions available
+                    </ThemedText>
+                  )}
+                  {isUsefulDescription(detailItem.itemDesc) ? (
+                    <ThemedText style={styles.detailDesc}>{detailItem.itemDesc}</ThemedText>
+                  ) : null}
+                </View>
+              </ScrollView>
+              <View style={styles.detailFooter}>
+                {(() => {
+                  const variants = variantsByItemId[detailItem.itemId] || [];
+                  const hasVariants = variants.length > 0;
+                  const quantity = getQuantity(detailItem.itemId, hasVariants);
+                  if (quantity > 0) {
+                    return (
+                      <View style={styles.detailQtyRow}>
+                        <TouchableOpacity
+                          style={styles.detailQtyBtn}
+                          onPress={() => decrementQuantity(detailItem.itemId)}
+                          activeOpacity={0.85}>
+                          <ThemedText style={styles.detailQtyBtnText}>-</ThemedText>
+                        </TouchableOpacity>
+                        <ThemedText style={styles.detailQtyValue}>{quantity}</ThemedText>
+                        <TouchableOpacity
+                          style={styles.detailQtyBtn}
+                          onPress={() => handleAdd(detailItem)}
+                          activeOpacity={0.85}>
+                          <ThemedText style={styles.detailQtyBtnText}>+</ThemedText>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  }
+                  return (
+                    <TouchableOpacity
+                      style={[styles.detailAddBtn, !isKitchenOpen && styles.disabledButton]}
+                      onPress={() => handleAdd(detailItem)}
+                      disabled={!isKitchenOpen}
+                      activeOpacity={0.85}>
+                      <ThemedText style={styles.detailAddBtnText}>{t('menu.add')}</ThemedText>
+                    </TouchableOpacity>
+                  );
+                })()}
+              </View>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Modal>
       ) : null}
 
       {variantModal ? (
@@ -786,106 +541,54 @@ export default function MenuScreen() {
           visible
           transparent
           animationType="fade"
-          onRequestClose={() => {
-            setVariantModal(null);
-            setSelectedVariantId('');
-          }}>
+          onRequestClose={() => { setVariantModal(null); setSelectedVariantId(''); }}>
           <View style={styles.overlay}>
-            <View
-              style={[
-                styles.variantSheet,
-                {
-                  backgroundColor: backgroundColor,
-                  borderColor,
-                },
-              ]}>
+            <View style={[styles.variantSheet, { paddingBottom: insets.bottom + 14 }]}>
               <View style={styles.variantSheetHeader}>
-                <View>
-                  <ThemedText style={[styles.variantSheetTitle, { color: cardTextColor }]}>
-                    Select Portion
-                  </ThemedText>
-                  <ThemedText style={[styles.variantSheetSub, { color: mutedTextColor }]}>
-                    Choose the right serving for {variantModal.itemName}
+                <View style={styles.variantTitleCopy}>
+                  <ThemedText style={styles.variantSheetTitle}>{t('menu.selectPortion')}</ThemedText>
+                  <ThemedText style={styles.variantSheetSub}>
+                    {t('menu.chooseServing', { name: variantModal.itemName })}
                   </ThemedText>
                 </View>
-                <TouchableOpacity
-                  onPress={() => {
-                    setVariantModal(null);
-                    setSelectedVariantId('');
-                  }}
-                  activeOpacity={0.8}>
-                  <IconSymbol name="xmark.circle" size={24} color={placeholderColor} />
+                <TouchableOpacity onPress={() => { setVariantModal(null); setSelectedVariantId(''); }} activeOpacity={0.8}>
+                  <IconSymbol name="xmark.circle" size={22} color="#888" />
                 </TouchableOpacity>
               </View>
 
-              {selectedVariantId ? (
-                <View style={styles.variantSelected}>
-                  <ThemedText style={styles.variantSelectedText}>
-                    {
-                      (variantsByItemId[variantModal.itemId] || []).find(
-                        (variant) => variant.variantId === selectedVariantId,
-                      )?.portionName
-                    }{' '}
-                    - ₹
-                    {
-                      (variantsByItemId[variantModal.itemId] || []).find(
-                        (variant) => variant.variantId === selectedVariantId,
-                      )?.price
-                    }
-                  </ThemedText>
-                </View>
-              ) : null}
-
               {(variantsByItemId[variantModal.itemId] || []).map((variant) => {
                 const selected = selectedVariantId === variant.variantId;
-
                 return (
                   <TouchableOpacity
                     key={variant.variantId}
-                    style={[
-                      styles.variantOption,
-                      {
-                        borderColor: selected ? ORANGE : borderColor,
-                        backgroundColor: selected ? ORANGE_SOFT : cardColor,
-                      },
-                    ]}
+                    style={[styles.variantOption, selected && styles.variantOptionSelected]}
                     onPress={() => setSelectedVariantId(variant.variantId)}
                     activeOpacity={0.85}>
-                    <View style={styles.variantOptionCopy}>
-                      <ThemedText style={[styles.variantOptionName, { color: cardTextColor }]}>
-                        {variant.portionName}
-                      </ThemedText>
-                      <ThemedText
-                        style={[styles.variantOptionHint, { color: mutedTextColor }]}>
-                        {selected ? 'Selected portion' : 'Tap to select'}
+                    <View>
+                      <ThemedText style={styles.variantOptionName}>{variant.portionName}</ThemedText>
+                      <ThemedText style={styles.variantOptionHint}>
+                        {selected ? t('menu.selectedPortion') : t('menu.tapToSelect')}
                       </ThemedText>
                     </View>
                     <View style={styles.variantOptionRight}>
                       <ThemedText style={styles.variantOptionPrice}>₹{variant.price}</ThemedText>
-                      {selected ? (
-                        <IconSymbol name="checkmark.circle" size={20} color={ORANGE} />
-                      ) : null}
+                      {selected ? <IconSymbol name="checkmark.circle" size={18} color="#13a861" /> : null}
                     </View>
                   </TouchableOpacity>
                 );
               })}
 
               <TouchableOpacity
-                style={[
-                  styles.variantConfirmBtn,
-                  { opacity: selectedVariantId ? 1 : 0.55 },
-                ]}
+                style={[styles.variantConfirmBtn, { opacity: selectedVariantId ? 1 : 0.55 }]}
                 onPress={confirmVariant}
                 disabled={!selectedVariantId}
                 activeOpacity={0.9}>
                 <ThemedText style={styles.variantConfirmBtnText}>
                   {selectedVariantId
-                    ? `Add ${
-                        (variantsByItemId[variantModal.itemId] || []).find(
-                          (variant) => variant.variantId === selectedVariantId,
-                        )?.portionName || ''
-                      }`
-                    : 'Select a portion'}
+                    ? t('menu.addPortion', {
+                        name: (variantsByItemId[variantModal.itemId] || []).find((v) => v.variantId === selectedVariantId)?.portionName || '',
+                      })
+                    : t('menu.selectAPortion')}
                 </ThemedText>
               </TouchableOpacity>
             </View>
@@ -893,10 +596,7 @@ export default function MenuScreen() {
         </Modal>
       ) : null}
 
-      <Modal
-        visible={isOrderFormOpen}
-        animationType="slide"
-        onRequestClose={() => setIsOrderFormOpen(false)}>
+      <Modal visible={isOrderFormOpen} animationType="slide" onRequestClose={() => setIsOrderFormOpen(false)}>
         <CartScreen />
       </Modal>
     </ThemedView>
@@ -906,722 +606,556 @@ export default function MenuScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  scrollArea: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-  },
-  stickyCategories: {
-    borderBottomWidth: 1,
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 8,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-  },
-  backgroundGlow: {
-    position: 'absolute',
-    borderRadius: 999,
-    opacity: 0.18,
-  },
-  backgroundGlowPrimary: {
-    width: 240,
-    height: 240,
-    top: -80,
-    right: -70,
-    backgroundColor: '#FF8A50',
-  },
-  backgroundGlowSecondary: {
-    width: 180,
-    height: 180,
-    top: 150,
-    left: -90,
-    backgroundColor: '#FFC279',
-    opacity: 0.1,
-  },
-  heroHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 18,
-    gap: 12,
-  },
-  heroCopy: {
-    flex: 1,
-  },
-  heroEyebrow: {
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    marginBottom: 4,
-  },
-  headerTitle: {
-    fontSize: 34,
-    lineHeight: 38,
-    fontWeight: '800',
-  },
-  heroSubtext: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 6,
-  },
-  heroStatusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginTop: 4,
-  },
-  heroStatusChipText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  infoStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 22,
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 14,
-    gap: 12,
-  },
-  infoStripIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  infoStripCopy: {
-    flex: 1,
-  },
-  infoStripTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  infoStripValue: {
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  searchWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 22,
-    marginBottom: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    gap: 10,
-  },
-  searchIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  searchCountChip: {
-    minWidth: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  searchCountText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sectionHeadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    marginBottom: 12,
-  },
-  sectionHeadingCopy: {
-    flex: 1,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    lineHeight: 24,
-    fontWeight: '800',
-  },
-  sectionSubtext: {
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 3,
-  },
-  sectionCountBadge: {
-    minWidth: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  sectionCountBadgeText: {
-    color: ORANGE,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  catWrap: {
-    paddingBottom: 8,
-    paddingRight: 20,
-    gap: 10,
-  },
-  catPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 18,
-    borderWidth: 1,
-  },
-  catPillLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  catCount: {
-    minWidth: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 7,
-  },
-  catCountText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  topPicksSection: {
-    borderWidth: 1,
-    borderRadius: 28,
-    paddingVertical: 18,
-    marginTop: 8,
-    marginBottom: 22,
-    overflow: 'hidden',
-  },
-  topPicksHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    marginBottom: 16,
-    gap: 12,
-  },
-  topPicksHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  topPicksIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: TOP_PICK_GOLD,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  topPicksTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  topPicksSub: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  topPicksCount: {
-    minWidth: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  topPicksCountText: {
-    color: ORANGE,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  topPicksScroll: {
-    paddingHorizontal: 18,
-    gap: 14,
-    paddingBottom: 6,
-  },
-  gridWrap: {
-    paddingBottom: 8,
-  },
-  grid: {
-    flexDirection: 'column',
-    gap: 12,
-  },
-  card: {
-    flexDirection: 'row',
-    borderRadius: 16,
-    overflow: 'hidden',
-    borderWidth: 1,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  cardImageWrap: {
-    width: 110,
-    height: 130,
-  },
-  cardImage: {
-    width: '100%',
-    height: '100%',
-  },
-  cardPlaceholder: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  topBadge: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: TOP_PICK_GOLD,
-    borderRadius: 999,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  topBadgeText: {
-    color: '#4B2E00',
-    fontSize: 8,
-    fontWeight: '800',
-  },
-  cardBody: {
-    flex: 1,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    justifyContent: 'space-between',
-  },
-  cardMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    marginBottom: 4,
-  },
-  cardMetaPill: {
-    borderRadius: 999,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  cardMetaPillText: {
-    fontSize: 9,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  cardMetaHint: {
-    fontSize: 10,
-    fontWeight: '700',
-    flexShrink: 1,
-    textAlign: 'right',
-  },
-  cardName: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '800',
-  },
-  cardDesc: {
-    fontSize: 11,
-    lineHeight: 15,
-    marginTop: 2,
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 6,
-  },
-  cardPrice: {
-    fontSize: 16,
-    lineHeight: 19,
-    fontWeight: '800',
-  },
-  addBtn: {
-    backgroundColor: ORANGE,
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-  },
-  addBtnText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  qtyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: ORANGE,
-    borderRadius: 8,
-    paddingHorizontal: 2,
-    paddingVertical: 2,
-    gap: 2,
-  },
-  qtyBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  qtyBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    lineHeight: 18,
-    fontWeight: '800',
-  },
-  qtyNum: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-    minWidth: 18,
-    textAlign: 'center',
-  },
-  featuredCard: {
-    borderRadius: 20,
-    overflow: 'hidden',
-    borderWidth: 1,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 4,
-  },
-  featuredImageWrap: {
-    position: 'relative',
-    width: '100%',
-    aspectRatio: 1.1,
-  },
-  featuredImage: {
-    width: '100%',
-    height: '100%',
-  },
-  featuredImageShade: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.06)',
-  },
-  featuredPlaceholder: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  featuredBadge: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: TOP_PICK_GOLD,
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  featuredBadgeText: {
-    color: '#4B2E00',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  featuredQtyBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    minWidth: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: ORANGE,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  featuredQtyBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  featuredBody: {
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 12,
-  },
-  featuredName: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '800',
-  },
-  featuredPriceLabel: {
-    fontSize: 9,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginBottom: 1,
-  },
-  featuredPrice: {
-    fontSize: 17,
-    lineHeight: 21,
-    fontWeight: '800',
-  },
-  featuredFooter: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 8,
-  },
-  featuredAddBtn: {
-    borderWidth: 1.5,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-  },
-  featuredAddBtnText: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.4,
-  },
-  featuredQtyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: ORANGE,
-    borderRadius: 10,
-    paddingHorizontal: 4,
-    paddingVertical: 3,
-    gap: 4,
-  },
-  featuredQtyBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  featuredQtyBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    lineHeight: 18,
-    fontWeight: '800',
-  },
-  featuredQtyNum: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-    minWidth: 18,
-    textAlign: 'center',
-  },
-  emptyState: {
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 28,
-    paddingHorizontal: 24,
-    paddingVertical: 34,
-  },
-  emptyStateIcon: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  emptySub: {
-    fontSize: 13,
-    lineHeight: 18,
-    textAlign: 'center',
-  },
-  cartBar: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    backgroundColor: '#151515',
-    borderRadius: 24,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.24,
-    shadowRadius: 20,
-    elevation: 10,
-    gap: 12,
-  },
-  cartBarLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  cartBarIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cartBarCount: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  cartBarCaption: {
-    color: 'rgba(255,255,255,0.72)',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  cartBarRight: {
-    alignItems: 'flex-end',
-    gap: 8,
-  },
-  cartBarAmt: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  cartBarBtn: {
-    backgroundColor: ORANGE,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  cartBarBtnLabel: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.42)',
-    justifyContent: 'flex-end',
-  },
-  variantSheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 28,
-    borderWidth: 1,
-  },
-  variantSheetHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
-    marginBottom: 14,
-  },
-  variantSheetTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  variantSheetSub: {
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 4,
-    maxWidth: '92%',
-  },
-  variantSelected: {
-    backgroundColor: ORANGE_SOFT,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 12,
-  },
-  variantSelectedText: {
-    color: ORANGE,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  variantOption: {
-    borderWidth: 1.5,
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    marginBottom: 10,
-  },
-  variantOptionCopy: {
-    flex: 1,
-  },
-  variantOptionName: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  variantOptionHint: {
-    fontSize: 12,
-    marginTop: 4,
-  },
-  variantOptionRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  variantOptionPrice: {
-    color: ORANGE,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  variantConfirmBtn: {
-    backgroundColor: ORANGE,
-    borderRadius: 18,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  variantConfirmBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
+    backgroundColor: '#0f0f14',
   },
   loadingContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 12,
+    gap: 10,
+    backgroundColor: '#0f0f14',
   },
   loadingText: {
+    color: '#eee',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  headerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    backgroundColor: '#0f0f14',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    zIndex: 10,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchBar: {
+    flex: 1,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: '#f0f0f5',
+    fontSize: 14,
+    fontWeight: '500',
+    paddingVertical: 4,
+  },
+  kitchenInfo: {
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  kitchenRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  restaurantNameText: {
+    color: '#f0f0f5',
+    fontSize: 20,
+    fontWeight: '800',
+    flex: 1,
+  },
+  kitchenMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+  },
+  kitchenStatus: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  kitchenHours: {
+    color: '#888',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  categoryRow: {
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  categoryChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  categoryChipActive: {
+    backgroundColor: '#13a861',
+    borderColor: '#13a861',
+  },
+  categoryChipText: {
+    color: '#bbb',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  categoryChipTextActive: {
+    color: '#fff',
+  },
+  categoryChipTopPicks: {
+    backgroundColor: 'rgba(214,170,66,0.12)',
+    borderColor: 'rgba(214,170,66,0.4)',
+  },
+  categoryChipTextTopPicks: {
+    color: '#d6aa42',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 8,
+    gap: 6,
+  },
+  sectionHeaderText: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  sectionTitle: {
+    color: '#f0f0f5',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  sectionCount: {
+    color: '#888',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  menuItem: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  itemInfo: {
+    flex: 1,
+  },
+  itemName: {
+    color: '#f0f0f5',
+    fontSize: 15,
+    lineHeight: 19,
+    fontWeight: '700',
+  },
+  itemPrice: {
+    color: '#13a861',
+    fontSize: 14,
+    fontWeight: '800',
+    marginTop: 4,
+  },
+  itemDesc: {
+    color: '#999',
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 4,
+  },
+  itemRight: {
+    width: 100,
+    alignItems: 'center',
+  },
+  itemImageWrap: {
+    width: 100,
+    height: 80,
+    borderRadius: 10,
+    backgroundColor: '#1a1a22',
+    overflow: 'hidden',
+  },
+  itemImage: {
+    width: '100%',
+    height: '100%',
+  },
+  itemPlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addButton: {
+    marginTop: 6,
+    height: 30,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#167a4d',
+    backgroundColor: '#0d3824',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addButtonText: {
+    color: '#13a861',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  disabledButton: {
+    opacity: 0.45,
+  },
+  menuButton: {
+    position: 'absolute',
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    backgroundColor: '#13a861',
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  menuButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  qtyControl: {
+    marginTop: 6,
+    height: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#167a4d',
+    backgroundColor: '#0d3824',
+    overflow: 'hidden',
+  },
+  qtyBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyBtnText: {
+    color: '#13a861',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  qtyValue: {
+    color: '#13a861',
+    fontSize: 14,
+    fontWeight: '800',
+    minWidth: 22,
+    textAlign: 'center',
+  },
+  customisable: {
+    color: '#666',
+    fontSize: 10,
+    marginTop: 3,
+  },
+  cartBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#13a861',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  cartBarContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cartBarText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  emptyTitle: {
+    color: '#eee',
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 10,
+  },
+  emptySub: {
+    color: '#888',
+    fontSize: 13,
+    marginTop: 4,
+  },
+  categoryOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingBottom: 100,
+  },
+  categorySheet: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: '#18181f',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  categoryOption: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  categoryName: {
+    color: '#ddd',
     fontSize: 15,
     fontWeight: '700',
+    flex: 1,
+  },
+  categoryNameActive: {
+    color: '#13a861',
+  },
+  categoryCount: {
+    color: '#ddd',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  closeCategory: {
+    marginTop: 10,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#444',
+    backgroundColor: '#222',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    maxWidth: 400,
+  },
+  closeCategoryText: {
+    color: '#eee',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  variantSheet: {
+    backgroundColor: '#17171d',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+  },
+  variantSheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 12,
+  },
+  variantTitleCopy: {
+    flex: 1,
+  },
+  variantSheetTitle: {
+    color: '#f0f0f5',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  variantSheetSub: {
+    color: '#999',
+    fontSize: 13,
+    marginTop: 3,
+  },
+  variantOption: {
+    borderWidth: 1,
+    borderColor: '#2b2c33',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: '#202129',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 8,
+  },
+  variantOptionSelected: {
+    borderColor: '#167a4d',
+    backgroundColor: '#0d3824',
+  },
+  variantOptionName: {
+    color: '#f0f0f5',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  variantOptionHint: {
+    color: '#999',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  variantOptionRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  variantOptionPrice: {
+    color: '#f0f0f5',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  variantConfirmBtn: {
+    backgroundColor: '#13a861',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 6,
+    marginBottom: 10,
+  },
+variantConfirmBtnText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  detailOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  detailSheet: {
+    backgroundColor: '#17171d',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '85%',
+  },
+  detailHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#555',
+    alignSelf: 'center',
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  detailImage: {
+    width: '100%',
+    height: 220,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    backgroundColor: '#1a1a22',
+  },
+  detailImagePlaceholder: {
+    width: '100%',
+    height: 120,
+    backgroundColor: '#1a1a22',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailContent: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+  },
+  detailName: {
+    color: '#f0f0f5',
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 26,
+  },
+  detailPrice: {
+    color: '#13a861',
+    fontSize: 18,
+    fontWeight: '800',
+    marginTop: 6,
+  },
+  detailVariants: {
+    color: '#888',
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  detailDesc: {
+    color: '#bbb',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 14,
+    marginBottom: 20,
+  },
+  detailFooter: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#2b2c33',
+  },
+  detailAddBtn: {
+    backgroundColor: '#13a861',
+    borderRadius: 12,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailAddBtnText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  detailQtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 20,
+  },
+  detailQtyBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#0d3824',
+    borderWidth: 1,
+    borderColor: '#167a4d',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailQtyBtnText: {
+    color: '#13a861',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  detailQtyValue: {
+    color: '#13a861',
+    fontSize: 20,
+    fontWeight: '800',
+    minWidth: 30,
+    textAlign: 'center',
   },
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -14,17 +14,26 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { AlertModal } from '@/components/alert-modal';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { useAuth } from '@/contexts/auth-context';
-import { usePlaceFoodOrder } from '@/api/hooks';
+import { usePlaceFoodOrder, useCouponList, usePreApplyCoupon } from '@/api/hooks';
 import { useCartStore } from '@/store/cart';
+import type { Coupon, CouponFailureReason } from '@/api/coupons';
 
-const ORANGE = '#FF6B35';
 const GST_RATE = 0.05;
-const COD_HANDLING_RATE = 0.021;
+const HANDLING_BASE = 0.02;
+const HANDLING_GST = 0.001;
+
+function customRound(num: number): number {
+  const decimal = num - Math.floor(num);
+  if (decimal < 0.5) {
+    return Math.floor(num);
+  } else {
+    return Math.ceil(num);
+  }
+}
 
 export default function CartScreen() {
   const borderColor = useThemeColor({}, 'border');
   const placeholderColor = useThemeColor({}, 'placeholder');
-  const backgroundColor = useThemeColor({}, 'background');
   const cardColor = useThemeColor({}, 'card');
   const cardTextColor = useThemeColor({}, 'cardText');
   const mutedTextColor = useThemeColor({}, 'mutedText');
@@ -44,17 +53,80 @@ export default function CartScreen() {
   const clearCart = useCartStore((s) => s.clearCart);
 
   const [isPlacing, setIsPlacing] = useState(false);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [minOrderAmount, setMinOrderAmount] = useState(0);
+  const [couponError, setCouponError] = useState('');
+  const [isApplying, setIsApplying] = useState(false);
   const [alertModal, setAlertModal] = useState<{ visible: boolean; type: 'success' | 'error' | 'warning' | 'info'; title: string; message: string }>({ visible: false, type: 'info', title: '', message: '' });
   const { mutateAsync: placeOrder } = usePlaceFoodOrder();
+  const { mutateAsync: preApply } = usePreApplyCoupon();
 
   const itemTotal = cartItems.reduce(
     (sum, item) => sum + (parseFloat(item.itemRate) || 0) * item.quantity,
     0,
   );
-  const gst = Math.round(itemTotal * GST_RATE * 100) / 100;
-  const handlingCharge = Math.round(itemTotal * COD_HANDLING_RATE * 100) / 100;
+  const gst = itemTotal * GST_RATE;
+  const handlingCharge = itemTotal * HANDLING_BASE + itemTotal * HANDLING_BASE * GST_RATE;
   const codCharge = 0;
-  const totalAmount = Math.round((itemTotal + gst + handlingCharge + codCharge) * 100) / 100;
+  const totalAmount = customRound(itemTotal - discountAmount + gst + handlingCharge + codCharge);
+
+  const hotelId = user?.hotelId || '';
+  const userId = user?.id || '';
+
+  const { data: couponData, isLoading: couponsLoading } = useCouponList(
+    hotelId,
+    userId,
+    Math.round(itemTotal * 100) / 100,
+  );
+
+  const eligibleCoupons: Coupon[] = couponData?.eligibleCoupons ?? [];
+  const failureReasons: CouponFailureReason[] = couponData?.failureReasons ?? [];
+
+  useEffect(() => {
+    if (appliedCoupon && minOrderAmount > 0 && itemTotal < minOrderAmount) {
+      handleRemoveCoupon();
+    }
+  }, [itemTotal, appliedCoupon, minOrderAmount]);
+
+  const handleApplyCoupon = useCallback(async (code?: string) => {
+    const couponCode = (code || couponInput).trim().toUpperCase();
+    if (!couponCode) {
+      setCouponError('Enter a coupon code');
+      return;
+    }
+    if (!hotelId) {
+      setCouponError('Hotel info not available');
+      return;
+    }
+    setIsApplying(true);
+    setCouponError('');
+    try {
+      const result = await preApply({ couponCode, hotelId, orderAmount: Math.round(itemTotal * 100) / 100 });
+      if (result) {
+        setAppliedCoupon(result.couponCode || couponCode);
+        setDiscountAmount(result.discount || 0);
+        setMinOrderAmount(result.minOrderAmount || 0);
+        setCouponInput('');
+      }
+    } catch (error: any) {
+      setCouponError(error?.message || 'Failed to apply coupon');
+      setAppliedCoupon(null);
+      setDiscountAmount(0);
+      setMinOrderAmount(0);
+    } finally {
+      setIsApplying(false);
+    }
+  }, [couponInput, hotelId, itemTotal, preApply]);
+
+  const handleRemoveCoupon = useCallback(() => {
+    setCouponInput('');
+    setAppliedCoupon(null);
+    setDiscountAmount(0);
+    setMinOrderAmount(0);
+    setCouponError('');
+  }, []);
 
   const formatDate = (date: Date) => {
     const d = date.getDate().toString().padStart(2, '0');
@@ -115,11 +187,12 @@ export default function CartScreen() {
         handlingCharge,
         codCharge,
         shortId: orderShortId,
+        staffId: user?.staffId || '',
         orderBy: 'GUEST',
         orderFor: 'room',
         orderType: 'COD',
-        couponCode: '',
-        discount: 0,
+        couponCode: appliedCoupon || '',
+        discount: discountAmount,
       });
 
       if (result.statusCode === '200' || result.statusCode === '201' || result.statusCode === '1004') {
@@ -181,7 +254,7 @@ export default function CartScreen() {
       <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.itemsSection}>
           {cartItems.map((item) => {
-            const imageUrl = item.foodPhoto && item.foodPhoto.length > 0 ? item.foodPhoto[0] : null;
+            const imageUrl = item.foodPhoto && item.foodPhoto.length > 0 ? item.foodPhoto.find((url) => url && url.trim()) : null;
             return (
               <View key={item.itemId} style={[styles.cartItem, { borderColor, backgroundColor: cardColor }]}>
                 {imageUrl && (
@@ -192,7 +265,6 @@ export default function CartScreen() {
                     {item.itemName}
                     {item.selectedPortionName ? ` (${item.selectedPortionName})` : ''}
                   </ThemedText>
-                  {item.selectedPortionName && !item.itemName.includes(item.selectedPortionName) && null}
                   <ThemedText style={styles.cartItemPrice}>
                     ₹{(parseFloat(item.itemRate) * item.quantity).toLocaleString('en-IN')}
                   </ThemedText>
@@ -203,7 +275,7 @@ export default function CartScreen() {
                       style={styles.qtyBtn}
                       onPress={() => decrementQuantity(item.itemId)}
                     >
-                      <ThemedText style={styles.qtyBtnLabel}>−</ThemedText>
+                      <ThemedText style={styles.qtyBtnLabel}>-</ThemedText>
                     </TouchableOpacity>
                     <ThemedText style={styles.qtyLabel}>{item.quantity}</ThemedText>
                     <TouchableOpacity
@@ -275,6 +347,128 @@ export default function CartScreen() {
           </View>
         </View>
 
+        <View style={[styles.couponSection, { borderColor }]}>
+          <View style={styles.couponHeaderRow}>
+            <IconSymbol name="ticket" size={20} color={ORANGE} />
+            <ThemedText style={styles.couponHeaderTitle}>
+              {appliedCoupon ? `Coupon: ${appliedCoupon}` : 'Available Coupons'}
+            </ThemedText>
+          </View>
+
+          {appliedCoupon && (
+            <View style={[styles.appliedCoupon, { backgroundColor: '#13a86118', borderColor: '#13a861' }]}>
+              <View style={styles.couponAppliedRow}>
+                <ThemedText style={styles.couponAppliedCode}>{appliedCoupon}</ThemedText>
+                <ThemedText style={styles.couponAppliedDiscount}>-₹{discountAmount}</ThemedText>
+              </View>
+              <TouchableOpacity onPress={handleRemoveCoupon} activeOpacity={0.7}>
+                <ThemedText style={styles.couponRemove}>Remove</ThemedText>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <View style={styles.couponListContainer}>
+            {couponsLoading && !eligibleCoupons.length && !failureReasons.length ? (
+              <ActivityIndicator size="small" color={ORANGE} style={styles.couponLoader} />
+            ) : eligibleCoupons.length === 0 && failureReasons.length === 0 ? (
+              <ThemedText style={styles.noCouponsText}>No coupons available</ThemedText>
+            ) : (
+              <>
+                {eligibleCoupons.length > 0 && (
+                  <View style={styles.couponGroup}>
+                    <ThemedText style={styles.couponGroupTitle}>Available Coupons</ThemedText>
+                    {eligibleCoupons.map((coupon) => (
+                      <TouchableOpacity
+                        key={coupon.couponId || coupon.couponCode}
+                        style={[styles.couponCard, appliedCoupon === coupon.couponCode && styles.couponCardActive, { borderColor }]}
+                        onPress={() => handleApplyCoupon(coupon.couponCode)}
+                        disabled={isApplying || !!appliedCoupon}
+                        activeOpacity={0.7}
+                      >
+                        <View style={styles.couponCardLeft}>
+                          <ThemedText style={styles.couponCardCode}>{coupon.couponCode}</ThemedText>
+                          <ThemedText style={styles.couponCardDesc}>{coupon.couponDescription}</ThemedText>
+                        </View>
+                        <View style={styles.couponCardRight}>
+                          {appliedCoupon === coupon.couponCode ? (
+                            <View style={styles.appliedBadgeWrap}>
+                              <ThemedText style={styles.couponAppliedBadge}>Applied</ThemedText>
+                            </View>
+                          ) : (
+                            <ThemedText style={styles.couponApplyBadgeText}>
+                              {coupon.discountType === 'PERCENTAGE'
+                                ? `${coupon.discountValue}% OFF`
+                                : `₹${coupon.discountValue} OFF`}
+                            </ThemedText>
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                {failureReasons.length > 0 && (
+                  <View style={styles.couponGroup}>
+                    <ThemedText style={styles.couponGroupTitle}>Locked Coupons</ThemedText>
+                    {failureReasons.map((coupon) => (
+                      <View
+                        key={coupon.couponId || coupon.couponCode}
+                        style={[styles.couponCard, styles.couponCardLocked, { borderColor }]}
+                      >
+                        <View style={styles.couponCardLeft}>
+                          <ThemedText style={styles.couponCardCodeLocked}>{coupon.couponCode}</ThemedText>
+                          <ThemedText style={styles.couponCardDescLocked}>{coupon.couponDescription}</ThemedText>
+                          <ThemedText style={styles.couponCardReason}>
+                            Add ₹{Math.ceil(coupon.amountNeeded)} more to unlock
+                          </ThemedText>
+                        </View>
+                        <View style={styles.couponCardRight}>
+                          <ThemedText style={styles.couponLockedBadge}>
+                            {coupon.discountType === 'PERCENTAGE'
+                              ? `${coupon.discountValue}% OFF`
+                              : `₹${coupon.discountValue} OFF`}
+                          </ThemedText>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </>
+            )}
+
+            <View style={styles.couponDivider}>
+              <View style={[styles.couponDividerLine, { backgroundColor: borderColor }]} />
+              <ThemedText style={styles.couponDividerText}>or enter code</ThemedText>
+              <View style={[styles.couponDividerLine, { backgroundColor: borderColor }]} />
+            </View>
+
+            <View style={styles.couponRow}>
+              <TextInput
+                style={[styles.couponInput, { borderColor, color: cardTextColor }]}
+                placeholder="Enter coupon code"
+                placeholderTextColor={placeholderColor}
+                value={couponInput}
+                onChangeText={(text) => { setCouponInput(text.toUpperCase()); setCouponError(''); }}
+                autoCapitalize="characters"
+                maxLength={20}
+                editable={!isApplying}
+              />
+              <TouchableOpacity
+                style={[styles.couponApplyBtn, { opacity: isApplying ? 0.6 : 1 }]}
+                onPress={() => handleApplyCoupon()}
+                disabled={isApplying}
+                activeOpacity={0.8}
+              >
+                {isApplying ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <ThemedText style={styles.couponApplyBtnText}>Apply</ThemedText>
+                )}
+              </TouchableOpacity>
+            </View>
+            {couponError ? <ThemedText style={styles.couponError}>{couponError}</ThemedText> : null}
+          </View>
+        </View>
+
         <View style={[styles.billSection, { backgroundColor: cardColor }]}>
           <ThemedText style={styles.sectionTitle}>Bill Summary</ThemedText>
           <View style={styles.billRow}>
@@ -283,14 +477,18 @@ export default function CartScreen() {
           </View>
           <View style={styles.billRow}>
             <ThemedText style={styles.billLabel}>GST (5%)</ThemedText>
-            <ThemedText style={styles.billValue}>₹{gst.toLocaleString('en-IN')}</ThemedText>
+<ThemedText style={styles.billValue}>₹{gst.toFixed(2)}</ThemedText>
+              </View>
+              <View style={styles.billRow}>
+                <ThemedText style={styles.billLabel}>Handling Charge (2.1%)</ThemedText>
+                <ThemedText style={styles.billValue}>₹{handlingCharge.toFixed(2)}</ThemedText>
           </View>
-          <View style={styles.billRow}>
-            <ThemedText style={styles.billLabel}>
-              Service Charge (2.1%)
-            </ThemedText>
-            <ThemedText style={styles.billValue}>₹{handlingCharge.toLocaleString('en-IN')}</ThemedText>
-          </View>
+          {discountAmount > 0 && (
+            <View style={styles.billRow}>
+              <ThemedText style={styles.billLabel}>Coupon Discount ({appliedCoupon})</ThemedText>
+              <ThemedText style={[styles.billValue, { color: '#13a861' }]}>-₹{discountAmount}</ThemedText>
+            </View>
+          )}
           <View style={[styles.billTotalRow, { borderColor }]}>
             <ThemedText style={styles.billTotalLabel}>Total</ThemedText>
             <ThemedText style={styles.billTotalValue}>₹{totalAmount.toLocaleString('en-IN')}</ThemedText>
@@ -307,11 +505,11 @@ export default function CartScreen() {
             <ActivityIndicator size="small" color="#000" />
           ) : (
             <ThemedText style={styles.placeBtnText}>
-              Place Order • ₹{totalAmount.toLocaleString('en-IN')}
+              Place Order - ₹{totalAmount.toLocaleString('en-IN')}
             </ThemedText>
           )}
         </TouchableOpacity>
-<View style={{ height: 40 }} />
+        <View style={{ height: 40 }} />
       </ScrollView>
 
       <AlertModal
@@ -329,6 +527,8 @@ export default function CartScreen() {
     </ThemedView>
   );
 }
+
+const ORANGE = '#FF6B35';
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
@@ -361,7 +561,6 @@ const styles = StyleSheet.create({
   cartItemImage: { width: 60, height: 60, borderRadius: 10, marginRight: 12 },
   cartItemInfo: { flex: 1, marginLeft: 4 },
   cartItemName: { fontSize: 14, fontWeight: '600', lineHeight: 18 },
-  cartItemVariant: { fontSize: 12, color: ORANGE, fontWeight: '500', marginTop: 2 },
   cartItemPrice: { fontSize: 15, fontWeight: '700', color: ORANGE, marginTop: 4 },
   cartItemActions: { alignItems: 'center', gap: 6 },
   qtyControl: {
@@ -376,11 +575,195 @@ const styles = StyleSheet.create({
   formSection: { marginBottom: 8 },
   sectionTitle: { fontSize: 17, fontWeight: '700', marginBottom: 12 },
   inputCard: {
-    borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 10, backgroundColor: undefined,
+    borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 10,
   },
   inputLabel: { fontSize: 12, marginBottom: 6, fontWeight: '500' },
   textInput: { fontSize: 16, paddingVertical: 2 },
-  multilineInput: { minHeight: 64, textAlignVertical: 'top' },
+
+  couponSection: {
+    marginBottom: 8,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    borderStyle: 'dashed',
+  },
+  couponHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  couponHeaderTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  couponListContainer: {
+    marginTop: 12,
+  },
+  couponGroup: {
+    marginBottom: 12,
+  },
+  couponGroupTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    opacity: 0.7,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  couponCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 8,
+  },
+  couponCardActive: {
+    borderColor: '#13a861',
+    borderWidth: 2,
+  },
+  couponCardLocked: {
+    opacity: 0.55,
+  },
+  couponCardLeft: {
+    flex: 1,
+    marginRight: 8,
+  },
+  couponCardRight: {
+    alignItems: 'flex-end',
+  },
+  couponCardCode: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: ORANGE,
+    letterSpacing: 0.5,
+  },
+  couponCardCodeLocked: {
+    fontSize: 14,
+    fontWeight: '800',
+    opacity: 0.5,
+    letterSpacing: 0.5,
+  },
+  couponCardDesc: {
+    fontSize: 12,
+    opacity: 0.7,
+    marginTop: 2,
+  },
+  couponCardDescLocked: {
+    fontSize: 12,
+    opacity: 0.6,
+    marginTop: 2,
+  },
+  couponCardReason: {
+    fontSize: 11,
+    color: ORANGE,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  couponAppliedBadge: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  appliedBadgeWrap: {
+    backgroundColor: '#13a861',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  couponApplyBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: ORANGE,
+  },
+  couponLockedBadge: {
+    fontSize: 12,
+    fontWeight: '700',
+    opacity: 0.5,
+  },
+  noCouponsText: {
+    fontSize: 14,
+    opacity: 0.5,
+    textAlign: 'center',
+    paddingVertical: 12,
+  },
+  couponLoader: {
+    marginVertical: 16,
+  },
+  couponDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 12,
+    gap: 8,
+  },
+  couponDividerLine: {
+    flex: 1,
+    height: 1,
+  },
+  couponDividerText: {
+    fontSize: 12,
+    opacity: 0.5,
+  },
+  couponRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  couponInput: {
+    flex: 1,
+    height: 42,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 1,
+  },
+  couponApplyBtn: {
+    backgroundColor: ORANGE,
+    borderRadius: 10,
+    paddingHorizontal: 18,
+    justifyContent: 'center',
+  },
+  couponApplyBtnText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  appliedCoupon: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    borderStyle: 'solid',
+  },
+  couponAppliedRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  couponAppliedCode: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#13a861',
+  },
+  couponAppliedDiscount: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#13a861',
+  },
+  couponRemove: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#E53935',
+  },
+  couponError: {
+    fontSize: 12,
+    color: '#E53935',
+    marginTop: 6,
+    fontWeight: '600',
+  },
 
   billSection: { marginBottom: 16, borderRadius: 14, padding: 16 },
   billRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },

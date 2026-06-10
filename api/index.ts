@@ -6,4 +6,6 @@ export type { ApiResponse as WalletApiResponse } from './wallet';
 export { getStaffOrders } from './orders';
 export type { Order, OrderItem, PaginatedOrders, DateFilter, OrdersParams } from './orders';
 export type { ApiResponse as OrdersApiResponse } from './orders';
-export { useSendOtp, useValidateOtp, useWalletSummary, useWalletTransactions, useStaffOrders } from './hooks';
+export { useSendOtp, useValidateOtp, useWalletSummary, useWalletTransactions, useStaffOrders, useStaffList } from './hooks';
+export { getCouponList, preApplyCoupon } from './coupons';
+export type { Coupon, CouponFailureReason, CouponListResponse, PreApplyCouponResponse } from './coupons';

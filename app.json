@@ -15,7 +15,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.rishabh.singh.Grubzoapp",
+      "bundleIdentifier": "com.grubzo.app",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -25,7 +25,7 @@
         "foregroundImage": "./assets/images/icon.png",
         "backgroundColor": "#FFC915"
       },
-      "package": "com.rishabh.singh.Grubzoapp"
+      "package": "com.grubzo.app"
     },
     "plugins": [
       "expo-router",

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -7,117 +7,363 @@ import {
   RefreshControl,
   ActivityIndicator,
 } from 'react-native';
+import { useTranslation } from 'react-i18next';
+import { router } from 'expo-router';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useThemeColor } from '@/hooks/use-theme-color';
-import { useStaffOrders } from '@/api/hooks';
-import type { DateFilter, Order } from '@/api/orders';
+import { useStaffOrders, useAllStaffOrders } from '@/api/hooks';
+import type { DateFilter, Order, OrderItem } from '@/api/orders';
 
-const DATE_FILTERS: { key: DateFilter; label: string }[] = [
-  { key: 'today', label: 'Today' },
-  { key: 'yesterday', label: 'Yesterday' },
-  { key: 'last7days', label: 'Last 7 Days' },
-  { key: 'last15days', label: 'Last 15 Days' },
-  { key: 'last30days', label: 'Last 30 Days' },
+const ORANGE = '#FF6B35';
+
+const DATE_FILTERS: { key: DateFilter; labelKey: string }[] = [
+  { key: 'today', labelKey: 'orders.today' },
+  { key: 'yesterday', labelKey: 'orders.yesterday' },
+  { key: 'last7days', labelKey: 'orders.last7Days' },
+  { key: 'last15days', labelKey: 'orders.last15Days' },
+  { key: 'last30days', labelKey: 'orders.last30Days' },
 ];
 
+const STATUS_COLORS: Record<string, string> = {
+  OPEN: '#2196F3',
+  ACCEPT: '#4CAF50',
+  'READY FOR DELIVERY': '#FF9800',
+  DELIVERED: '#4CAF50',
+  CANCELLED: '#F44336',
+  REJECTED: '#F44336',
+  COMPLETED: '#4CAF50',
+};
+
+function getOrderItems(order: Order): OrderItem[] {
+  return order.items || order.orderItems || [];
+}
+
+function getOrderAmount(order: Order): number {
+  if (order.orderAmount !== undefined && order.orderAmount !== null) return order.orderAmount;
+  const totalStr = order.totalAmount;
+  if (typeof totalStr === 'string') return parseFloat(totalStr) || 0;
+  if (typeof totalStr === 'number') return totalStr;
+  return 0;
+}
+
+function getCommission(order: Order): number {
+  if (order.commission !== undefined && order.commission !== null) return order.commission;
+  const incentive = order.hotelIncentiveCredit;
+  if (incentive && incentive !== 'null') return parseFloat(incentive) || 0;
+  return 0;
+}
+
+function formatCurrency(amount: number): string {
+  return '₹' + amount.toLocaleString('en-IN');
+}
+
+function formatDate(dateStr: string): string {
+  const date = new Date(dateStr);
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function getOrderStatus(order: Order): string {
+  return order.orderStatus || order.kitchenAssignmentStatus || '';
+}
+
+const PAYMENT_MODE_COLORS: Record<string, string> = {
+  ONLINE: '#4CAF50',
+  COD: '#FF9800',
+  UPI: '#4CAF50',
+  CARD: '#2196F3',
+  CASH: '#FF9800',
+};
+
+function getPaymentModeLabel(mode: string | null | undefined, orderType: string | null | undefined): string {
+  const m = (mode || orderType || 'COD').toUpperCase();
+  switch (m) {
+    case 'ONLINE': return 'Online';
+    case 'UPI': return 'UPI';
+    case 'CARD': return 'Card';
+    case 'CASH': return 'Cash';
+    case 'COD': return 'COD';
+    default: return mode || orderType || 'COD';
+  }
+}
+
+function getPaymentStatusColor(status: string): string {
+  const s = status.toUpperCase();
+  if (s === 'PAID' || s === 'ACCEPT' || s === 'DELIVERED' || s === 'COMPLETED') return '#4CAF50';
+  if (s === 'PENDING' || s === 'OPEN' || s === 'READY FOR DELIVERY') return '#FF9800';
+  if (s === 'CANCELLED' || s === 'REJECTED' || s === 'UNPAID') return '#F44336';
+  return '#757575';
+}
+
 export default function OrdersScreen() {
+  const { t } = useTranslation();
   const primaryColor = useThemeColor({}, 'primary');
   const borderColor = useThemeColor({}, 'border');
   const placeholderColor = useThemeColor({}, 'placeholder');
-  const [activeFilter, setActiveFilter] = useState<DateFilter>('today');
-  const [expandedOrder, setExpandedOrder] = useState<number | null>(null);
-  const [page, setPage] = useState(0);
-  const [accumulatedOrders, setAccumulatedOrders] = useState<Order[]>([]);
+  const cardColor = useThemeColor({}, 'card');
+  const mutedTextColor = useThemeColor({}, 'mutedText');
 
-  const { data: ordersData, isLoading, isFetching, refetch } = useStaffOrders({
-    page,
-    size: 10,
+  const [activeTab, setActiveTab] = useState<'my' | 'all'>('all');
+  const [activeFilter, setActiveFilter] = useState<DateFilter>('today');
+  const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+
+  const { data: ordersData, isLoading: myLoading, isFetching: myFetching, refetch: refetchMy } = useStaffOrders({
+    page: 0,
+    size: 100,
     dateFilter: activeFilter,
   });
 
-  const currentOrders = ordersData?.content || [];
-  const totalPages = ordersData?.totalPages ?? 1;
-  const hasNextPage = page < totalPages - 1;
+  const { data: allOrdersData, isLoading: allLoading, isFetching: allFetching, refetch: refetchAll } = useAllStaffOrders();
+
+  const myOrders: Order[] = ordersData?.content || [];
+  const allOrders: Order[] = allOrdersData?.content || [];
   const totalElements = ordersData?.totalElements ?? 0;
-
-  useEffect(() => {
-    if (currentOrders.length === 0 && !isLoading) return;
-    if (page === 0) {
-      setAccumulatedOrders(currentOrders);
-    } else {
-      setAccumulatedOrders(prev => {
-        const existingIds = new Set(prev.map(o => o.orderId));
-        const newOrders = currentOrders.filter(o => !existingIds.has(o.orderId));
-        if (newOrders.length === 0) return prev;
-        return [...prev, ...newOrders];
-      });
-    }
-  }, [ordersData, page, isLoading]);
-
-  useEffect(() => {
-    setPage(0);
-    setExpandedOrder(null);
-  }, [activeFilter]);
 
   const handleFilterChange = useCallback((filter: DateFilter) => {
     setActiveFilter(filter);
   }, []);
 
-  const handleLoadMore = useCallback(() => {
-    if (hasNextPage) {
-      setPage(prev => prev + 1);
+const handleRefresh = useCallback(async () => {
+    if (activeTab === 'my') {
+      await refetchMy();
+    } else {
+      await refetchAll();
     }
-  }, [hasNextPage]);
+  }, [activeTab, refetchMy, refetchAll]);
 
-  const handleRefresh = useCallback(async () => {
-    setPage(0);
-    setAccumulatedOrders([]);
-    await refetch();
-  }, [refetch]);
+  const isLoading = activeTab === 'my' ? myLoading : allLoading;
+  const isFetching = activeTab === 'my' ? myFetching : allFetching;
+  const displayOrders = activeTab === 'my' ? myOrders : allOrders;
+  const showLoading = isLoading && displayOrders.length === 0;
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const handleTrackOrder = (url: string) => {
+    if (url) {
+      router.push({ pathname: '/track-order', params: { url: encodeURIComponent(url) } });
+    }
   };
 
-  const formatCurrency = (amount: number) => {
-    return '₹' + amount.toLocaleString('en-IN');
+  const renderMyOrderCard = (order: Order) => {
+    const isExpanded = expandedOrder === order.orderId;
+    const items = getOrderItems(order);
+    const amount = getOrderAmount(order);
+    const commission = getCommission(order);
+
+    return (
+      <TouchableOpacity
+        key={order.orderId}
+        style={[styles.orderCard, { borderColor }]}
+        onPress={() => setExpandedOrder(isExpanded ? null : order.orderId)}
+        activeOpacity={0.7}
+      >
+        <View style={styles.orderHeader}>
+          <View style={styles.orderHeaderLeft}>
+            <View style={[styles.orderIcon, { backgroundColor: primaryColor + '20' }]}>
+              <IconSymbol name="receipt" size={20} color={primaryColor} />
+            </View>
+            <View style={styles.orderInfo}>
+              <ThemedText style={styles.orderId}>#{order.orderId.slice(-6)}</ThemedText>
+              <ThemedText style={styles.orderDate}>
+                {formatDate(items[0]?.createdDate || order.createdDate || '')}
+              </ThemedText>
+            </View>
+          </View>
+          <View style={styles.orderHeaderRight}>
+            <ThemedText style={styles.orderAmount}>{formatCurrency(amount)}</ThemedText>
+            {commission > 0 ? (
+              <View style={[styles.commissionBadge, { backgroundColor: '#43A04720' }]}>
+                <ThemedText style={styles.commissionText}>+{formatCurrency(commission)}</ThemedText>
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {isExpanded && items.length > 0 && (
+          <View style={[styles.orderItems, { borderTopColor: borderColor }]}>
+            <ThemedText style={styles.itemsTitle}>{t('orders.items')}</ThemedText>
+            {items.map((item) => (
+              <View key={item.foItemId} style={styles.itemRow}>
+                <View style={styles.itemInfo}>
+                  <ThemedText style={styles.itemName}>{item.itemName}</ThemedText>
+                  <ThemedText style={styles.itemQty}>x{item.itemQty}</ThemedText>
+                </View>
+                <ThemedText style={styles.itemAmount}>{formatCurrency(Number(item.itemNetAmount))}</ThemedText>
+              </View>
+            ))}
+          </View>
+        )}
+      </TouchableOpacity>
+    );
   };
 
-  const showLoading = isLoading && accumulatedOrders.length === 0;
+  const renderAllOrderCard = (order: Order) => {
+    const isExpanded = expandedOrder === order.orderId;
+    const items = getOrderItems(order);
+    const amount = getOrderAmount(order);
+    const status = getOrderStatus(order);
+    const statusColor = STATUS_COLORS[status] || '#757575';
+    const trackingUrl = order.orderTrackingUrl;
+
+    return (
+      <TouchableOpacity
+        key={order.orderId}
+        style={[styles.orderCard, { borderColor }]}
+        onPress={() => setExpandedOrder(isExpanded ? null : order.orderId)}
+        activeOpacity={0.7}
+      >
+        <View style={styles.orderTopRow}>
+          <View style={[styles.statusBadge, { backgroundColor: statusColor + '18' }]}>
+            <ThemedText style={[styles.statusText, { color: statusColor }]}>{status}</ThemedText>
+          </View>
+          <ThemedText style={styles.orderId}>#{order.orderId.slice(-6)}</ThemedText>
+        </View>
+
+        <View style={styles.orderMetaRow}>
+          {order.roomNo ? (
+            <View style={styles.metaItem}>
+              <IconSymbol name="bed.double" size={14} color={mutedTextColor} />
+              <ThemedText style={[styles.metaText, { color: mutedTextColor }]}>{t('orders.roomNo')}: {order.roomNo}</ThemedText>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.paymentRow}>
+          <View style={[styles.paymentBadge, { backgroundColor: (PAYMENT_MODE_COLORS[getPaymentModeLabel(order.paymentMode, order.orderType).toUpperCase()] || '#757575') + '18' }]}>
+            <ThemedText style={[styles.paymentBadgeText, { color: PAYMENT_MODE_COLORS[getPaymentModeLabel(order.paymentMode, order.orderType).toUpperCase()] || '#757575' }]}>
+              {getPaymentModeLabel(order.paymentMode, order.orderType)}
+            </ThemedText>
+          </View>
+          {order.paymentStatus && (
+            <View style={[styles.paymentBadge, { backgroundColor: getPaymentStatusColor(order.paymentStatus) + '18' }]}>
+              <ThemedText style={[styles.paymentBadgeText, { color: getPaymentStatusColor(order.paymentStatus) }]}>
+                {order.paymentStatus}
+              </ThemedText>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.orderAmountRow}>
+          <ThemedText style={styles.orderAmount}>{formatCurrency(amount)}</ThemedText>
+          <ThemedText style={styles.orderSmallDate}>
+            {formatDate(order.createdDate || items[0]?.createdDate || '')}
+          </ThemedText>
+        </View>
+
+        {isExpanded && (
+          <View style={[styles.expandedSection, { borderTopColor: borderColor }]}>
+            {items.length > 0 && (
+              <>
+                <ThemedText style={styles.itemsTitle}>{t('orders.items')}</ThemedText>
+                {items.map((item) => (
+                  <View key={item.foItemId} style={styles.itemRow}>
+                    <View style={styles.itemInfo}>
+                      <ThemedText style={styles.itemName}>{item.itemName}</ThemedText>
+                      <ThemedText style={styles.itemQty}>x{item.itemQty}</ThemedText>
+                    </View>
+                    <ThemedText style={styles.itemAmount}>
+                      {formatCurrency(parseFloat(item.itemRate) * parseInt(item.itemQty || '1'))}
+                    </ThemedText>
+                  </View>
+                ))}
+              </>
+            )}
+
+            {(order.subAmount || order.orderTotalAmount) && (() => {
+              const sub = order.subAmount && order.subAmount !== '0' && order.subAmount !== 'null'
+                ? order.subAmount
+                : order.orderTotalAmount != null ? String(order.orderTotalAmount) : null;
+              return sub && (
+                <View style={styles.billRow}>
+                  <ThemedText style={[styles.billLabel, { color: mutedTextColor }]}>{t('orders.subTotal')}</ThemedText>
+                  <ThemedText style={styles.billValue}>₹{sub}</ThemedText>
+                </View>
+              );
+            })()}
+            {order.gst && order.gst !== '0' && order.gst !== 'null' && (
+              <View style={styles.billRow}>
+                <ThemedText style={[styles.billLabel, { color: mutedTextColor }]}>{t('orders.gst')}</ThemedText>
+                <ThemedText style={styles.billValue}>₹{order.gst}</ThemedText>
+              </View>
+            )}
+            {order.handlingCharge && order.handlingCharge !== '0' && order.handlingCharge !== 'null' && (
+              <View style={styles.billRow}>
+                <ThemedText style={[styles.billLabel, { color: mutedTextColor }]}>{t('orders.handling')}</ThemedText>
+                <ThemedText style={styles.billValue}>₹{order.handlingCharge}</ThemedText>
+              </View>
+            )}
+            {order.totalAmount && (
+              <View style={[styles.billRow, styles.billRowTotal]}>
+                <ThemedText style={styles.billLabelTotal}>{t('orders.total')}</ThemedText>
+                <ThemedText style={styles.billValueTotal}>{formatCurrency(getOrderAmount(order))}</ThemedText>
+              </View>
+            )}
+
+            {trackingUrl && (
+              <TouchableOpacity
+                style={[styles.trackButton, { backgroundColor: primaryColor }]}
+                onPress={() => handleTrackOrder(trackingUrl)}
+                activeOpacity={0.8}
+              >
+                <IconSymbol name="location.fill" size={16} color="#FFFFFF" />
+                <ThemedText style={styles.trackButtonText}>{t('orders.trackOrder')}</ThemedText>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <ThemedView style={styles.container}>
       <View style={styles.header}>
-        <ThemedText type="title" style={styles.headerTitle}>My Orders</ThemedText>
-        <ThemedText style={styles.orderCount}>
-          {totalElements} order{totalElements !== 1 ? 's' : ''}
-        </ThemedText>
+        <ThemedText type="title" style={styles.headerTitle}>{t('orders.title')}</ThemedText>
       </View>
 
-      <View style={styles.filterWrap}>
-        {DATE_FILTERS.map(f => (
-          <TouchableOpacity
-            key={f.key}
-            style={[
-              styles.filterPill,
-              activeFilter === f.key && { backgroundColor: primaryColor },
-            ]}
-            onPress={() => handleFilterChange(f.key)}
-          >
-            <ThemedText
-              style={[
-                styles.filterPillText,
-                activeFilter === f.key && styles.filterPillTextActive,
-              ]}
-            >
-              {f.label}
-            </ThemedText>
-          </TouchableOpacity>
-        ))}
+      <View style={[styles.tabRow, { borderColor }]}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'all' && { borderBottomColor: primaryColor }]}
+          onPress={() => { setActiveTab('all'); setExpandedOrder(null); }}
+          activeOpacity={0.7}
+        >
+          <ThemedText style={[styles.tabText, activeTab === 'all' && { color: primaryColor, fontWeight: '700' }]}>
+            {t('orders.tabAllOrders')}
+          </ThemedText>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'my' && { borderBottomColor: primaryColor }]}
+          onPress={() => { setActiveTab('my'); setExpandedOrder(null); }}
+          activeOpacity={0.7}
+        >
+          <ThemedText style={[styles.tabText, activeTab === 'my' && { color: primaryColor, fontWeight: '700' }]}>
+            {t('orders.tabMyOrders')}
+          </ThemedText>
+        </TouchableOpacity>
       </View>
+
+      {activeTab === 'my' && (
+        <View style={styles.filterWrap}>
+          {DATE_FILTERS.map(f => (
+            <TouchableOpacity
+              key={f.key}
+              style={[
+                styles.filterPill,
+                activeFilter === f.key && { backgroundColor: primaryColor },
+              ]}
+              onPress={() => handleFilterChange(f.key)}
+            >
+              <ThemedText
+                style={[
+                  styles.filterPillText,
+                  activeFilter === f.key && styles.filterPillTextActive,
+                ]}
+              >
+                {t(f.labelKey)}
+              </ThemedText>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -126,75 +372,16 @@ export default function OrdersScreen() {
         {showLoading ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={primaryColor} />
-            <ThemedText style={styles.loadingText}>Loading orders...</ThemedText>
+            <ThemedText style={styles.loadingText}>{t('orders.loading')}</ThemedText>
           </View>
-        ) : accumulatedOrders.length > 0 ? accumulatedOrders.map((order, index) => {
-          const isExpanded = expandedOrder === index;
-          return (
-            <TouchableOpacity
-              key={`${order.orderId}-${index}`}
-              style={[styles.orderCard, { borderColor }]}
-              onPress={() => setExpandedOrder(isExpanded ? null : index)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.orderHeader}>
-                <View style={styles.orderHeaderLeft}>
-                  <View style={[styles.orderIcon, { backgroundColor: primaryColor + '20' }]}>
-                    <IconSymbol name="receipt" size={20} color={primaryColor} />
-                  </View>
-                  <View style={styles.orderInfo}>
-                    <ThemedText style={styles.orderId}>#{order.orderId.slice(-6)}</ThemedText>
-                    <ThemedText style={styles.orderDate}>
-                      {formatDate(order.orderItems[0]?.createdDate || '')}
-                    </ThemedText>
-                  </View>
-                </View>
-                <View style={styles.orderHeaderRight}>
-                  <ThemedText style={styles.orderAmount}>{formatCurrency(order.orderAmount)}</ThemedText>
-                  <View style={[styles.commissionBadge, { backgroundColor: '#43A04720' }]}>
-                    <ThemedText style={styles.commissionText}>+{formatCurrency(order.commission)}</ThemedText>
-                  </View>
-                </View>
-              </View>
-
-              {isExpanded && (
-                <View style={[styles.orderItems, { borderTopColor: borderColor }]}>
-                  <ThemedText style={styles.itemsTitle}>Items</ThemedText>
-                  {order.orderItems.map((item) => (
-                    <View key={item.foItemId} style={styles.itemRow}>
-                      <View style={styles.itemInfo}>
-                        <ThemedText style={styles.itemName}>{item.itemName}</ThemedText>
-                        <ThemedText style={styles.itemQty}>x{item.itemQty}</ThemedText>
-                      </View>
-                      <ThemedText style={styles.itemAmount}>{formatCurrency(Number(item.itemNetAmount))}</ThemedText>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </TouchableOpacity>
-          );
-        }) : (
+        ) : displayOrders.length > 0 ? displayOrders.map((order) => (
+          activeTab === 'my' ? renderMyOrderCard(order) : renderAllOrderCard(order)
+        )) : (
           <View style={styles.emptyState}>
             <IconSymbol name="receipt" size={48} color={placeholderColor} />
-            <ThemedText style={styles.emptyTitle}>No Orders</ThemedText>
-            <ThemedText style={styles.emptySubtitle}>No orders found for this period</ThemedText>
+            <ThemedText style={styles.emptyTitle}>{t('orders.noOrders')}</ThemedText>
+            <ThemedText style={styles.emptySubtitle}>{t('orders.noOrdersMsg')}</ThemedText>
           </View>
-        )}
-
-        {hasNextPage && accumulatedOrders.length > 0 && (
-          <TouchableOpacity
-            style={[styles.loadMoreButton, { borderColor: primaryColor }]}
-            onPress={handleLoadMore}
-            disabled={isLoading}
-          >
-            {isLoading && page > 0 ? (
-              <ActivityIndicator size="small" color={primaryColor} />
-            ) : (
-              <ThemedText style={[styles.loadMoreText, { color: primaryColor }]}>
-                Load More Orders
-              </ThemedText>
-            )}
-          </TouchableOpacity>
         )}
       </ScrollView>
     </ThemedView>
@@ -209,16 +396,26 @@ const styles = StyleSheet.create({
     paddingTop: 60,
     paddingBottom: 8,
     paddingHorizontal: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
   },
   headerTitle: {
     fontSize: 24,
     fontWeight: 'bold',
   },
-  orderCount: {
-    fontSize: 14,
+  tabRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabText: {
+    fontSize: 15,
+    fontWeight: '500',
     opacity: 0.6,
   },
   filterWrap: {
@@ -226,7 +423,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
     paddingHorizontal: 16,
-    paddingBottom: 16,
+    paddingVertical: 12,
   },
   filterPill: {
     paddingHorizontal: 14,
@@ -335,6 +532,105 @@ const styles = StyleSheet.create({
   itemAmount: {
     fontWeight: '600',
     marginLeft: 12,
+  },
+  orderTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  orderMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 8,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  metaText: {
+    fontSize: 12,
+  },
+  orderAmountRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  paymentRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 8,
+    marginTop: 4,
+  },
+  paymentBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  paymentBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  orderSmallDate: {
+    fontSize: 12,
+    opacity: 0.6,
+  },
+  expandedSection: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
+  billRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  billLabel: {
+    fontSize: 13,
+  },
+  billValue: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  billRowTotal: {
+    borderTopWidth: 1,
+    marginTop: 4,
+    paddingTop: 8,
+  },
+  billLabelTotal: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  billValueTotal: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  trackButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    paddingVertical: 12,
+    marginTop: 12,
+  },
+  trackButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
   loadingContainer: {
     alignItems: 'center',

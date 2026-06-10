@@ -41,12 +41,12 @@ export interface AppUser {
 }
 
 export async function sendOtp(phone: string, userType: string): Promise<ApiResponse<SendOtpResponse>> {
-  console.log('[sendOtp] Request:', JSON.stringify({ url: `${API_BASE}/login/send/otp`, phone, userType }));
-  const response = await fetch(`${API_BASE}/login/send/otp?phone=${phone}&userType=${userType}`, {
+  // console.log('[sendOtp] Request:', JSON.stringify({ url: `${API_BASE}/login/send/otp`, phone, userType }));
+  const response = await fetch(`${API_BASE}/login/send/otp?phone=${phone}&userType=${userType}&role=${userType}`, {
     method: 'POST',
   });
   const text = await response.text();
-  console.log('[sendOtp] Response status:', response.status, 'body:', text.substring(0, 2000));
+  // console.log('[sendOtp] Response status:', response.status, 'body:', text.substring(0, 2000));
   try {
     return JSON.parse(text);
   } catch {
@@ -55,12 +55,12 @@ export async function sendOtp(phone: string, userType: string): Promise<ApiRespo
 }
 
 export async function validateOtp(phone: string, otp: string): Promise<ApiResponse<ValidateOtpResponse>> {
-  console.log('[validateOtp] Request:', JSON.stringify({ url: `${API_BASE}/login/validate/otp`, phone, otp }));
+  // console.log('[validateOtp] Request:', JSON.stringify({ url: `${API_BASE}/login/validate/otp`, phone, otp }));
   const response = await fetch(`${API_BASE}/login/validate/otp?phone=${phone}&otp=${otp}`, {
     method: 'POST',
   });
   const text = await response.text();
-  console.log('[validateOtp] Response status:', response.status, 'body:', text.substring(0, 2000));
+  // console.log('[validateOtp] Response status:', response.status, 'body:', text.substring(0, 2000));
   try {
     return JSON.parse(text);
   } catch {

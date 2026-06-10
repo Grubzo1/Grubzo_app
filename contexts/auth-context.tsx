@@ -5,12 +5,14 @@ import { useCartStore } from '@/store/cart';
 
 export interface User {
   id: string;
+  staffId: string;
   name: string;
   mobile: string;
   hotelName: string;
   hotelId: string;
   shortId: string;
   email?: string;
+  userType: UserType;
 }
 
 export interface Order {
@@ -62,7 +64,7 @@ interface StaffData {
   level: number;
 }
 
-export type UserType = 'STAFF';
+export type UserType = 'STAFF' | 'HOTEL_ADMIN';
 
 interface AuthContextType {
   user: User | null;
@@ -191,7 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await safeRemoveItem('user');
       }
     } catch (error) {
-      console.error('Error loading user:', error);
+      // console.error('Error loading user:', error);
     } finally {
       setIsLoading(false);
     }
@@ -207,7 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return false;
     } catch (error) {
-      console.error('Error sending OTP:', error);
+      // console.error('Error sending OTP:', error);
       return false;
     }
   };
@@ -217,16 +219,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       const data = await validateOtpMutation.mutateAsync({ phone: pendingMobile, otp });
+      // console.log('[verifyOTP] Response:', JSON.stringify(data));
       if (data.statusCode === '200' && data.data?.appUser) {
         const appUser = data.data.appUser;
+        // console.log('[verifyOTP] appUser:', JSON.stringify(appUser));
         const newUser: User = {
           id: appUser?.id || '',
+          staffId: appUser?.id || '',
           name: `${appUser?.firstName || ''} ${appUser?.lastName || ''}`.trim() || 'User',
           mobile: appUser?.phone || pendingMobile,
           hotelName: appUser?.hotelName || '',
           hotelId: appUser?.hotelId || '',
           shortId: appUser?.shortId || '',
           email: appUser?.email,
+          userType: pendingUserType || 'STAFF',
         };
         setUser(newUser);
         await safeSetItem('user', JSON.stringify(newUser));
@@ -242,7 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return false;
     } catch (error) {
-      console.error('Error verifying OTP:', error);
+      // console.error('Error verifying OTP:', error);
       return false;
     }
   };

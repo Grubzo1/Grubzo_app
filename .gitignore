@@ -18,6 +18,10 @@ expo-env.d.ts
 *.key
 *.mobileprovision
 
+# Keystore & signing
+*.keystore
+keystore.properties
+
 # Metro
 .metro-health-check*
 

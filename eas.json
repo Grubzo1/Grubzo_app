@@ -24,7 +24,10 @@
   },
   "submit": {
     "production": {
-      "ios": {}
+      "ios": {},
+      "android": {
+        "serviceAccountKeyPath": "./google-services-key.json"
+      }
     }
   }
 }
